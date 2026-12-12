@@ -1,0 +1,43 @@
+# Employee Management for Coolify: web (nginx + the built app) and API.
+# Public: only employees-web, on https://employees.aaditechnology.com. The API is reached through the web container's /api and /auth.
+# Prerequisites: the external network "aadi-data" exists (created by the Identity stack), the employees database and its two roles exist on the
+# platform PostgreSQL, the product "employees" and client "employees-web" are registered in Identity.
+services:
+  employees-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      - APP_ENV=production
+      - APP_BASE_URL=${APP_BASE_URL:-https://employees.aaditechnology.com}
+      - AUTH_MODE=oidc
+      - DATABASE_URL=${DATABASE_URL}
+      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL}
+      - SESSION_SECRET=${SESSION_SECRET}
+      - IDENTITY_ISSUER_URL=${IDENTITY_ISSUER_URL:-https://id.aadiprojecttracker.aaditechnology.com}
+      - IDENTITY_ISSUER_ALSO_ACCEPT=${IDENTITY_ISSUER_ALSO_ACCEPT:-}
+      - IDENTITY_CLIENT_ID=${IDENTITY_CLIENT_ID:-employees-web}
+      - IDENTITY_CLIENT_SECRET=${IDENTITY_CLIENT_SECRET}
+      - IDENTITY_PRODUCT_KEY=employees
+      - IDENTITY_PRODUCT_SECRET=${IDENTITY_PRODUCT_SECRET:-}
+      - IDENTITY_SERVICE_CLIENT_ID=${IDENTITY_SERVICE_CLIENT_ID:-}
+      - IDENTITY_SERVICE_CLIENT_SECRET=${IDENTITY_SERVICE_CLIENT_SECRET:-}
+    networks:
+      - default
+      - aadi-data
+    restart: unless-stopped
+  employees-web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      - SERVICE_FQDN_EMPLOYEES_WEB_80
+    depends_on:
+      employees-api:
+        condition: service_healthy
+    networks:
+      - default
+    restart: unless-stopped
+networks:
+  aadi-data:
+    external: true

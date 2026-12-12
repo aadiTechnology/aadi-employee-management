@@ -1,8 +1,23 @@
 # Employee Management for Coolify: web (nginx + the built app) and API.
 # Public: only employees-web, on https://employees.aaditechnology.com. The API is reached through the web container's /api and /auth.
-# Prerequisites: the external network "aadi-data" exists (created by the Identity stack), the employees database and its two roles exist on the
-# platform PostgreSQL, the product "employees" and client "employees-web" are registered in Identity.
+# The database is this product's own PostgreSQL (not the one inside Identity's stack): an owner role runs the migrations, a runtime role (created by
+# db/init.sh) can only read and write rows. Prerequisite: the product "employees" and client "employees-web" are registered in Identity.
 services:
+  employees-db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=employees_owner
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=employees
+      - APP_DB_PASSWORD=${APP_DB_PASSWORD}
+    volumes:
+      - employees_pgdata:/var/lib/postgresql/data
+      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U employees_owner -d employees"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
   employees-api:
     build:
       context: ./backend
@@ -11,8 +26,8 @@ services:
       - APP_ENV=production
       - APP_BASE_URL=${APP_BASE_URL:-https://employees.aaditechnology.com}
       - AUTH_MODE=oidc
-      - DATABASE_URL=${DATABASE_URL}
-      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL}
+      - DATABASE_URL=postgresql://employees_app:${APP_DB_PASSWORD}@employees-db:5432/employees
+      - MIGRATION_DATABASE_URL=postgresql://employees_owner:${DB_PASSWORD}@employees-db:5432/employees
       - SESSION_SECRET=${SESSION_SECRET}
       - IDENTITY_ISSUER_URL=${IDENTITY_ISSUER_URL:-https://id.aadiprojecttracker.aaditechnology.com}
       - IDENTITY_ISSUER_ALSO_ACCEPT=${IDENTITY_ISSUER_ALSO_ACCEPT:-}
@@ -22,9 +37,9 @@ services:
       - IDENTITY_PRODUCT_SECRET=${IDENTITY_PRODUCT_SECRET:-}
       - IDENTITY_SERVICE_CLIENT_ID=${IDENTITY_SERVICE_CLIENT_ID:-}
       - IDENTITY_SERVICE_CLIENT_SECRET=${IDENTITY_SERVICE_CLIENT_SECRET:-}
-    networks:
-      - default
-      - aadi-data
+    depends_on:
+      employees-db:
+        condition: service_healthy
     restart: unless-stopped
   employees-web:
     build:
@@ -38,6 +53,5 @@ services:
     networks:
       - default
     restart: unless-stopped
-networks:
-  aadi-data:
-    external: true
+volumes:
+  employees_pgdata:

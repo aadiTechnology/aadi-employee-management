@@ -16,7 +16,7 @@ from app.auth import CurrentUser, current_user, principal
 from app.config import Settings, load_settings
 from app.identity_client import IdentityClient, IdentityHooks
 from app.org import CATALOG, M
-from app.routers import attendance, employees, holidays
+from app.routers import attendance, employees, holidays, leave, notifications
 
 logger = logging.getLogger("employees")
 
@@ -67,7 +67,7 @@ def create_app(settings: Settings | None = None, oidc_http=None, identity_http=N
         else:
             app.include_router(oidc.create_router(settings, oidc.OIDCClient(settings, oidc_http)))
     org_router = create_org_router(get_db=database.get_db, principal=principal, M=M, catalog=CATALOG, hooks=hooks)
-    for router in (employees.router, holidays.router, attendance.router, org_router):
+    for router in (employees.router, holidays.router, attendance.router, leave.router, notifications.router, org_router):
         app.include_router(router, prefix="/api")
     return app
 

@@ -1,0 +1,26 @@
+"""In-app notices. Every notice is created here, so email (a later sprint) and push (Sprint 5) can be sent from the same place."""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from aadi_org.caps import Access
+from app.models import Notification
+from app.org import M
+
+
+def notify(db: Session, tenant: str, member_id: str, kind: str, message: str, ref_id: str = "") -> None:
+    db.add(Notification(tenant_id=tenant, member_id=member_id, kind=kind, message=message[:300], ref_id=ref_id))
+
+
+def approvers_for(db: Session, tenant: str, requester) -> list[str]:
+    """Who should be told about a leave request: the person's manager when the manager may approve; otherwise everyone who may approve for the whole
+    company. Never the requester."""
+    roles = {r.id: Access(r.caps or []) for r in db.scalars(select(M.Role).where(M.Role.tenant_id == tenant)).all()}
+    members = db.scalars(select(M.Member).where(M.Member.tenant_id == tenant, M.Member.status == "active")).all()
+    if requester.manager_id:
+        boss = next((m for m in members if m.id == requester.manager_id), None)
+        if boss is not None and roles.get(boss.role_id, Access([])).scope("leave.approve") in ("all", "team"):
+            return [boss.id]
+    return [m.id for m in members if m.id != requester.id and roles.get(m.role_id, Access([])).scope("leave.approve") == "all"]

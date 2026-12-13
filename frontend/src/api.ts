@@ -20,12 +20,22 @@ export const EMPLOYMENT_TYPES: { value: string; label: string }[] = [
 export interface Holiday { id: string; date: string; name: string; weekday: string }
 export interface DayRecord { status: string; check_in: string | null; check_out: string | null; source: string; note: string; marked_by: string }
 export interface Today { date: string; kind: string; holiday_name: string | null; record: DayRecord | null }
-export interface Day { date: string; weekday: string; kind: string; holiday_name: string | null; employed: boolean; record: DayRecord | null }
+export interface LeaveInfo { fraction: number; paid: boolean; type: string }
+export interface Day { date: string; weekday: string; kind: string; holiday_name: string | null; employed: boolean; record: DayRecord | null; leave: LeaveInfo | null }
 export interface MonthView { month: string; today: string; member: { id: string; name: string; email: string }; days: Day[] }
 export interface SummaryRow {
-  member_id: string; name: string; email: string; employee_code: string; working_days: number; present: number; half_day: number; absent: number; unmarked: number; payable_days: number;
+  member_id: string; name: string; email: string; employee_code: string; working_days: number; present: number; half_day: number; absent: number; leave_paid: number; leave_unpaid: number; unmarked: number; payable_days: number;
 }
 export interface WorkWeek { weekly_off: number[]; weekly_off_names: string[]; timezone: string }
+
+export interface LeaveType { id: string; name: string; paid: boolean; yearly_days: number | null; active: boolean }
+export interface Balance { leave_type_id: string; name: string; paid: boolean; yearly_days: number | null; used: number; pending: number; available: number | null }
+export interface LeaveRequest {
+  id: string; member: { id: string; name: string; email: string }; leave_type: { id: string; name: string; paid: boolean }; start_date: string; end_date: string;
+  half_day: boolean; days: number; reason: string; status: string; decided_by: string; decided_at: string | null; decision_note: string; created_at: string;
+  can_approve: boolean; can_cancel: boolean;
+}
+export interface Notice { id: string; kind: string; message: string; ref_id: string; read: boolean; created_at: string }
 
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 export const STATUS_LABELS: Record<string, string> = { present: "Present", half_day: "Half day", absent: "Absent" };
@@ -65,5 +75,17 @@ export const api = {
   attendanceSummary: (month: string) => call<{ month: string; holidays_on_working_days: number; rows: SummaryRow[] }>("GET", `/attendance/summary?month=${month}`),
   markAttendance: (memberId: string, date: string, b: Record<string, unknown>) => call<DayRecord>("PUT", `/attendance/${memberId}/${date}`, b),
   clearAttendance: (memberId: string, date: string) => call<void>("DELETE", `/attendance/${memberId}/${date}`),
+  leaveTypes: (all = false) => call<{ types: LeaveType[] }>("GET", `/leave/types${all ? "?all=true" : ""}`).then((r) => r.types),
+  addLeaveType: (b: Record<string, unknown>) => call<LeaveType>("POST", "/leave/types", b),
+  updateLeaveType: (id: string, b: Record<string, unknown>) => call<LeaveType>("PATCH", `/leave/types/${id}`, b),
+  leaveBalance: (year: number) => call<{ year: number; balances: Balance[] }>("GET", `/leave/balance?year=${year}`).then((r) => r.balances),
+  leaveRequests: (q = "") => call<{ requests: LeaveRequest[] }>("GET", `/leave/requests${q}`).then((r) => r.requests),
+  askLeave: (b: Record<string, unknown>) => call<LeaveRequest>("POST", "/leave/requests", b),
+  approveLeave: (id: string, note = "") => call<LeaveRequest>("POST", `/leave/requests/${id}/approve`, { note }),
+  rejectLeave: (id: string, note: string) => call<LeaveRequest>("POST", `/leave/requests/${id}/reject`, { note }),
+  cancelLeave: (id: string) => call<LeaveRequest>("POST", `/leave/requests/${id}/cancel`),
+  notices: () => call<{ unread: number; items: Notice[] }>("GET", "/notifications"),
+  readNotice: (id: string) => call<void>("POST", `/notifications/${id}/read`),
+  readAllNotices: () => call<void>("POST", "/notifications/read-all"),
   departments: () => call<Department[]>("GET", "/org/departments"),
 };

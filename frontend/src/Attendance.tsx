@@ -124,11 +124,11 @@ export default function AttendancePage({ me }: { me: Me }) {
         <div className="card">
           <h3>Attendance for {month}</h3>
           <table id="summary">
-            <thead><tr><th>ID</th><th>Name</th><th>Working days</th><th>Present</th><th>Half days</th><th>Absent</th><th>Not marked</th><th>Payable days</th></tr></thead>
+            <thead><tr><th>ID</th><th>Name</th><th>Working days</th><th>Present</th><th>Half days</th><th>Absent</th><th>Leave (paid)</th><th>Leave (unpaid)</th><th>Not marked</th><th>Payable days</th></tr></thead>
             <tbody>
               {summary.map((r) => (
                 <tr key={r.member_id} className="pick" onClick={() => { setEditing(null); setMemberId(r.member_id); }}>
-                  <td>{r.employee_code}</td><td>{r.name}</td><td>{r.working_days}</td><td>{r.present}</td><td>{r.half_day}</td><td>{r.absent}</td><td>{r.unmarked}</td><td>{r.payable_days}</td>
+                  <td>{r.employee_code}</td><td>{r.name}</td><td>{r.working_days}</td><td>{r.present}</td><td>{r.half_day}</td><td>{r.absent}</td><td>{r.leave_paid}</td><td>{r.leave_unpaid}</td><td>{r.unmarked}</td><td>{r.payable_days}</td>
                 </tr>
               ))}
             </tbody>
@@ -146,7 +146,7 @@ export default function AttendancePage({ me }: { me: Me }) {
               {view.days.map((d) => (
                 <tr key={d.date}>
                   <td>{d.date}</td><td>{d.weekday}</td>
-                  <td>{d.record ? statusChip(d.record.status) : d.kind !== "working" ? <span className="muted">{d.holiday_name ?? KIND_LABEL[d.kind]}</span> : !d.employed ? <span className="muted">Not employed</span> : d.date <= view.today ? <span className="muted">Not marked</span> : ""}</td>
+                  <td>{d.record ? statusChip(d.record.status) : d.leave ? <span className="chip approved">{d.leave.type}{d.leave.fraction < 1 ? " (half day)" : ""}</span> : d.kind !== "working" ? <span className="muted">{d.holiday_name ?? KIND_LABEL[d.kind]}</span> : !d.employed ? <span className="muted">Not employed</span> : d.date <= view.today ? <span className="muted">Not marked</span> : ""}</td>
                   <td>{d.record?.check_in ?? ""}</td><td>{d.record?.check_out ?? ""}</td><td>{d.record?.note ?? ""}{d.record?.source === "manual" ? " (HR)" : ""}</td>
                   {canManage && <td>{d.employed && d.date <= view.today && <button className="link" onClick={() => setEditing(d)}>Mark</button>}</td>}
                 </tr>

@@ -41,7 +41,7 @@ def database():
 @pytest.fixture(autouse=True)
 def clean(database):
     with database.begin() as c:
-        c.execute(text("TRUNCATE attendance_records, attendance_settings, holidays, employee_profiles, designations, app_users, org_members, org_roles, org_departments, org_audit CASCADE"))
+        c.execute(text("TRUNCATE notifications, leave_requests, leave_types, attendance_records, attendance_settings, holidays, employee_profiles, designations, app_users, org_members, org_roles, org_departments, org_audit CASCADE"))
 
 
 @pytest.fixture()

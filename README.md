@@ -1,7 +1,7 @@
 # Aadi Employee Management
 
 A separate Aadi product for the employee master record, built on `aadi-org-kit` (people, departments, roles and the audit log) and signed in through Aadi Identity.
-Planned HR scope: employee records (Sprint 1), holidays and attendance (2, built), leave and approval (3), salary calculation and payslips (4), a mobile app (5).
+Planned HR scope: employee records (Sprint 1), holidays and attendance (2, built), leave and approval (3, built; email moved to a later sprint), salary calculation and payslips (4), a mobile app (5).
 
 | Part | Where |
 |---|---|
@@ -37,4 +37,14 @@ In the `aadi-org-kit` repository: `python tools/vendor.py install --backend <her
 - **Monthly summary**: working days, present, half days, absent, not marked and payable days (present plus half a day for each half day) for everyone the person may see: all, their team, or only themselves, by role.
 - Capabilities: `holidays.view`, `holidays.manage`, `attendance.view` (all/team/own), `attendance.checkin`, `attendance.manage`. Migration `0003` gives them to the built-in roles of companies that already exist; roles an administrator created are not changed.
 - `python -m app.seed_aadi_test` also adds sample 2026 holidays and last month's attendance for the Aadi-Test people (never on production).
+
+## Leave and approval (Sprint 3)
+
+- **Leave types**: every company starts with *Paid leave* (18 days a year) and *Unpaid leave* (not limited). HR can change the yearly days, add types and deactivate them.
+- **Requests**: a person asks for leave (a range of dates, or a half day) with a reason. Only working days count: weekly offs and holidays are skipped. Paid leave is limited by the yearly days (pending and approved days both use it; a request over New Year uses each year's days). No overlap with another pending or approved request.
+- **Approval**: the person's manager decides; a person with no manager, or a manager who cannot approve, sends it to everyone who may approve for the whole company (HR). Nobody decides their own request. Rejecting needs a reason. A person can cancel pending leave or approved leave that has not started; HR can cancel any.
+- **Notices**: in-app (the Notices button in the header). Every notice is created in `app/notify.py`, so email and push can be added there later.
+- **Attendance**: approved leave shows in the monthly summary as paid or unpaid leave. Payable days = present + half days x 0.5 + approved paid leave. A day that already has an attendance record is counted once, from the record.
+- Capabilities: `leave.view` (all/team/own), `leave.request`, `leave.approve` (all/team), `leave.manage`. Migration `0004` gives them to the built-in roles of existing companies.
+- Not in this sprint: carry-forward, pro-rating for people who join mid-year, email notices.
 

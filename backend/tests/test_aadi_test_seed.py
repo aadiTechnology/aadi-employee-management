@@ -41,3 +41,15 @@ def test_seed_calendar_adds_holidays_and_last_months_attendance_once(client):
     h = {"X-Dev-Tenant": seed.TENANT_ID, "X-Dev-User": "ident-kalyani", "X-Dev-Email": seed.email_of("kalyani")}
     rows = client.get("/api/attendance/summary?month=2026-11", headers=h).json()["rows"]
     assert len(rows) == 7 and all(r["present"] > 0 for r in rows)
+
+
+def test_seed_leave_adds_sample_requests_once(client):
+    assert seed.seed_leave() is False  # no company yet
+    seed.seed()
+    assert seed.seed_leave() is True
+    assert seed.seed_leave() is False
+    hr = {"X-Dev-Tenant": seed.TENANT_ID, "X-Dev-User": "ident-prajakta", "X-Dev-Email": seed.email_of("prajakta")}
+    rows = client.get("/api/leave/requests", headers=hr).json()["requests"]
+    assert sorted(r["status"] for r in rows) == ["approved", "pending", "rejected"]
+    mgr = {"X-Dev-Tenant": seed.TENANT_ID, "X-Dev-User": "ident-kalyani", "X-Dev-Email": seed.email_of("kalyani")}
+    assert [r["member"]["email"] for r in client.get("/api/leave/requests?to_approve=true", headers=mgr).json()["requests"]] == [seed.email_of("anjali")]

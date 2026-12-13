@@ -8,11 +8,13 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "intern")
 ATTENDANCE_STATUSES = ("present", "half_day", "absent")
+LEAVE_STATUSES = ("pending", "approved", "rejected", "cancelled")
+DEFAULT_PAID_LEAVE_DAYS = 18
 DEFAULT_WEEKLY_OFF = "5,6"  # Saturday and Sunday (Monday is 0)
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 
@@ -100,3 +102,46 @@ class AttendanceRecord(Tenanted, Base):
     source: Mapped[str] = mapped_column(String(12), default="manual")  # check_in (the button) or manual (marked by HR)
     note: Mapped[str] = mapped_column(String(300), default="")
     marked_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class LeaveType(Tenanted, Base):
+    """A kind of leave. A paid type has a yearly allowance of days; an unpaid type has none (it is not limited, and payroll reduces salary for it)."""
+
+    __tablename__ = "leave_types"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_leave_type_name"),)
+    name: Mapped[str] = mapped_column(String(80))
+    paid: Mapped[bool] = mapped_column(Boolean, default=True)
+    yearly_days: Mapped[float] = mapped_column(Float, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class LeaveRequest(Tenanted, Base):
+    """One request for leave. days is counted when the request is made (working days only: not weekly offs, not holidays) and kept as it was;
+    year_split divides those days by calendar year so the yearly balance stays right for a request that spans New Year."""
+
+    __tablename__ = "leave_requests"
+    __table_args__ = (Index("ix_leave_member_dates", "tenant_id", "member_id", "start_date"),)
+    member_id: Mapped[str] = mapped_column(String(36))
+    leave_type_id: Mapped[str] = mapped_column(String(36), ForeignKey("leave_types.id"))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    half_day: Mapped[bool] = mapped_column(Boolean, default=False)
+    days: Mapped[float] = mapped_column(Float)
+    year_split: Mapped[dict] = mapped_column(JSON, default=dict)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    decided_by: Mapped[str] = mapped_column(String(200), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+
+
+class Notification(Tenanted, Base):
+    """An in-app notice for one person. Email and push (later sprints) are sent from the same place the notice is created."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notification_member", "tenant_id", "member_id", "read_at"),)
+    member_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(40))
+    message: Mapped[str] = mapped_column(String(300))
+    ref_id: Mapped[str] = mapped_column(String(36), default="")
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

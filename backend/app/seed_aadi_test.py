@@ -116,6 +116,40 @@ def seed_calendar(today=None) -> bool:
     return added
 
 
+def seed_leave(today=None) -> bool:
+    """A few sample leave requests (one approved, one pending, one rejected) so the screens have something to show. Adds nothing when the company already has leave."""
+    from datetime import date, timedelta
+
+    from app.models import LeaveRequest
+    from app.org import M
+    from app.routers.leave import ensure_types
+
+    today = today or date.today()
+    with database.session() as db:
+        members = {m.email: m for m in db.scalars(select(M.Member).where(M.Member.tenant_id == TENANT_ID)).all()}
+        if not members or db.scalar(select(LeaveRequest).where(LeaveRequest.tenant_id == TENANT_ID)):
+            return False
+        paid = next(t for t in ensure_types(db, TENANT_ID) if t.paid)
+        monday = today + timedelta(days=(7 - today.weekday()) % 7 + 7)
+        rows = [("aman", monday, monday + timedelta(days=1), "approved", "Family function", "kalyani"),
+                ("anjali", monday + timedelta(days=7), monday + timedelta(days=9), "pending", "Short trip", ""),
+                ("prital", monday + timedelta(days=14), monday + timedelta(days=14), "rejected", "Personal work", "kalyani")]
+        for who, a, b, status, reason, by in rows:
+            m = members.get(email_of(who))
+            if m is None:
+                continue
+            days = sum(1 for i in range((b - a).days + 1) if (a + timedelta(days=i)).weekday() < 5)
+            split: dict[str, float] = {}
+            for i in range((b - a).days + 1):
+                d = a + timedelta(days=i)
+                if d.weekday() < 5:
+                    split[str(d.year)] = split.get(str(d.year), 0) + 1
+            db.add(LeaveRequest(tenant_id=TENANT_ID, member_id=m.id, leave_type_id=paid.id, start_date=a, end_date=b, days=days, year_split=split, reason=reason,
+                                status=status, decided_by=email_of(by) if by else "", decision_note="Release week" if status == "rejected" else ""))
+        db.commit()
+    return True
+
+
 def wipe(db) -> dict:
     """Deletes every row of every table except the migration marker."""
     from sqlalchemy import delete
@@ -148,6 +182,7 @@ def main(argv: list[str]) -> int:
             db.commit()
     print("Aadi-Test company added." if seed() else "Aadi-Test company already present; nothing changed.")
     print("Holidays and sample attendance added." if seed_calendar() else "Holidays and attendance already present; nothing changed.")
+    print("Sample leave added." if seed_leave() else "Leave already present; nothing changed.")
     return 0
 
 

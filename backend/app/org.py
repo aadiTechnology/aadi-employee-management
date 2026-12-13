@@ -3,7 +3,7 @@
 Capabilities are what code checks; roles are data per company, seeded from ROLES below and editable by the company's administrator in the product.
 Scopes: "all" every employee, "team" the person and the people who report to them, "own" only themselves.
 
-Sprint 2 added holidays and attendance. Later sprints add leave and payroll capabilities here (each needs a migration that gives the new capability to the default roles of
+Sprints 2 and 3 added holidays, attendance and leave. Later sprints add payroll capabilities here (each needs a migration that gives the new capability to the default roles of
 companies that already exist, because roles are stored per company)."""
 from __future__ import annotations
 
@@ -23,14 +23,19 @@ CAPABILITIES = [
     Capability("attendance.view", "See attendance", ("all", "team", "own"), "attendance"),
     Capability("attendance.checkin", "Check in and out for themselves", (), "attendance"),
     Capability("attendance.manage", "Mark or correct anyone's attendance and set the work week", (), "attendance"),
+    Capability("leave.view", "See leave requests and balances", ("all", "team", "own"), "leave"),
+    Capability("leave.request", "Ask for leave and cancel their own requests", (), "leave"),
+    Capability("leave.approve", "Approve or reject leave requests", ("all", "team"), "leave"),
+    Capability("leave.manage", "Set up leave types and yearly days, and cancel anyone's leave", (), "leave"),
 ]
 ROLES = [
     RoleDef("admin", "Administrator", description="Everything, including people, departments and roles"),
     RoleDef("hr_admin", "HR administrator", ("employees.view:all", "employees.manage", "designations.manage", "org.users.view", "org.users.manage", "org.departments.manage",
-            "holidays.view", "holidays.manage", "attendance.view:all", "attendance.checkin", "attendance.manage"),
+            "holidays.view", "holidays.manage", "attendance.view:all", "attendance.checkin", "attendance.manage",
+            "leave.view:all", "leave.request", "leave.approve:all", "leave.manage"),
             "Keeps the employee records, departments and designations"),
-    RoleDef("payroll", "Payroll", ("employees.view:all", "org.users.view", "holidays.view", "attendance.view:all"), "Reads employee records for payroll"),
-    RoleDef("manager", "Manager", ("employees.view:team", "org.users.view", "holidays.view", "attendance.view:team", "attendance.checkin"), "Sees the people who report to them"),
-    RoleDef("employee", "Employee", ("employees.view:own", "holidays.view", "attendance.view:own", "attendance.checkin"), "Sees their own record and checks in"),
+    RoleDef("payroll", "Payroll", ("employees.view:all", "org.users.view", "holidays.view", "attendance.view:all", "leave.view:all"), "Reads employee records for payroll"),
+    RoleDef("manager", "Manager", ("employees.view:team", "org.users.view", "holidays.view", "attendance.view:team", "attendance.checkin", "leave.view:team", "leave.request", "leave.approve:team"), "Sees the people who report to them"),
+    RoleDef("employee", "Employee", ("employees.view:own", "holidays.view", "attendance.view:own", "attendance.checkin", "leave.view:own", "leave.request"), "Sees their own record, checks in and asks for leave"),
 ]
-CATALOG = ProductCatalog("employees", CAPABILITIES, ROLES, admin_role="admin", default_role="employee", features={"employees": "Employees", "holidays": "Holidays", "attendance": "Attendance"})
+CATALOG = ProductCatalog("employees", CAPABILITIES, ROLES, admin_role="admin", default_role="employee", features={"employees": "Employees", "holidays": "Holidays", "attendance": "Attendance", "leave": "Leave"})

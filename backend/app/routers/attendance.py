@@ -16,6 +16,7 @@ from aadi_org.service import OrgService
 from app import db as database
 from app.auth import CurrentUser, current_user, require_cap
 from app.models import ATTENDANCE_STATUSES, AttendanceRecord, AttendanceSettings, EmployeeProfile
+from app.leaveutil import approved_leave_by_day
 from app.org import CATALOG, M
 from app.workcalendar import day_kind, get_settings, holidays_between, month_bounds, today_in, visible_ids, zone
 
@@ -170,18 +171,21 @@ def month_for_person(month: str = "", member_id: str = "", user: CurrentUser = D
     recs = {r.work_date: r for r in db.scalars(select(AttendanceRecord).where(AttendanceRecord.tenant_id == user.tenant_id, AttendanceRecord.member_id == member_id,
                                                                             AttendanceRecord.work_date >= first, AttendanceRecord.work_date <= last)).all()}
     profile = _profile(db, user.tenant_id, member_id)
+    leave = approved_leave_by_day(db, user.tenant_id, first, last, off, hol, {member_id}).get(member_id, {})
     days = []
     d = first
     while d <= last:
         days.append({"date": d.isoformat(), "weekday": WEEKDAYS[d.weekday()], "kind": day_kind(d, off, hol), "holiday_name": hol.get(d),
-                     "employed": _employed_on(profile, d), "record": _record_out(recs.get(d), tz)})
+                     "employed": _employed_on(profile, d), "record": _record_out(recs.get(d), tz),
+                     "leave": {"fraction": leave[d][0], "paid": leave[d][1], "type": leave[d][2]} if d in leave else None})
         d += timedelta(days=1)
     return {"month": first.strftime("%Y-%m"), "today": current.isoformat(), "member": {"id": member.id, "name": member.name or member.email, "email": member.email}, "days": days}
 
 
 @router.get("/attendance/summary")
 def month_summary(month: str = "", user: CurrentUser = Depends(require_cap("attendance.view")), db: Session = Depends(database.get_db)):
-    """Everyone this person may see, one row each: counts for the month. payable_days is present days plus half a day for each half day."""
+    """Everyone this person may see, one row each: counts for the month. payable_days is present days, plus half a day for each half day, plus approved paid
+    leave. A day with an attendance record is counted from the record, not as leave. Approved unpaid leave is not payable and not "not marked"."""
     off, tzname = get_settings(db, user.tenant_id)
     current = today_in(tzname)
     first, last = month_bounds(month or current.strftime("%Y-%m"))
@@ -192,24 +196,30 @@ def month_summary(month: str = "", user: CurrentUser = Depends(require_cap("atte
     members = db.scalars(stmt.order_by(M.Member.name, M.Member.email)).all()
     hol = holidays_between(db, user.tenant_id, first, last)
     profiles = {p.member_id: p for p in db.scalars(select(EmployeeProfile).where(EmployeeProfile.tenant_id == user.tenant_id)).all()}
+    leave_all = approved_leave_by_day(db, user.tenant_id, first, last, off, hol, {m.id for m in members})
     by_member: dict[str, dict[date, AttendanceRecord]] = {}
     for r in db.scalars(select(AttendanceRecord).where(AttendanceRecord.tenant_id == user.tenant_id, AttendanceRecord.work_date >= first, AttendanceRecord.work_date <= last)).all():
         by_member.setdefault(r.member_id, {})[r.work_date] = r
     rows = []
     for m in members:
         prof, recs = profiles.get(m.id), by_member.get(m.id, {})
-        working = unmarked = 0
+        leave = leave_all.get(m.id, {})
+        working = unmarked = leave_paid = leave_unpaid = 0.0
         d = first
         while d <= last:
             if day_kind(d, off, hol) == "working" and _employed_on(prof, d):
                 working += 1
+                if d not in recs and d in leave:  # an attendance record on a leave day wins: the day is counted once
+                    leave_paid += leave[d][0] if leave[d][1] else 0
+                    leave_unpaid += 0 if leave[d][1] else leave[d][0]
                 if d <= current and d not in recs:
-                    unmarked += 1
+                    unmarked += 1 - (leave[d][0] if d in leave else 0)
             d += timedelta(days=1)
         count = lambda s: sum(1 for r in recs.values() if r.status == s)  # noqa: E731
         present, half, absent = count("present"), count("half_day"), count("absent")
-        rows.append({"member_id": m.id, "name": m.name or m.email, "email": m.email, "employee_code": prof.employee_code if prof else "", "working_days": working,
-                     "present": present, "half_day": half, "absent": absent, "unmarked": unmarked, "payable_days": present + half * 0.5})
+        rows.append({"member_id": m.id, "name": m.name or m.email, "email": m.email, "employee_code": prof.employee_code if prof else "", "working_days": int(working),
+                     "present": present, "half_day": half, "absent": absent, "leave_paid": leave_paid, "leave_unpaid": leave_unpaid, "unmarked": unmarked,
+                     "payable_days": present + half * 0.5 + leave_paid})
     holidays_in_month = sum(1 for d in hol if d.weekday() not in off)
     return {"month": first.strftime("%Y-%m"), "holidays_on_working_days": holidays_in_month, "rows": rows}
 

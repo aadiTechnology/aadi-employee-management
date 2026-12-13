@@ -16,9 +16,10 @@ def upgrade(url: str | None = None) -> None:
     command.upgrade(cfg, "head")
 
 
-def sync_runtime_password() -> None:
-    """The runtime role is created once, when the database volume is first made. Make its password match DATABASE_URL on every start,
-    so a changed or mismatched secret cannot lock the API out of its own database."""
+def ensure_runtime_role() -> None:
+    """Create the runtime role if it is missing, keep its password equal to the one in DATABASE_URL, and grant it row access only.
+    db/init.sh does this when the database volume is first made; doing it on every start also covers a volume that was made without it
+    and a changed secret. Needs the migrator role to be allowed to manage roles (the Postgres superuser in our compose)."""
     import os
 
     from psycopg import sql
@@ -36,16 +37,26 @@ def sync_runtime_password() -> None:
     engine = create_engine(owner)
     with engine.begin() as conn:
         raw = conn.connection.driver_connection
-        stmt = sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(runtime.username), sql.Literal(runtime.password)).as_string(raw)
-        conn.exec_driver_sql(stmt)
+        who, pw, me, db = (sql.Identifier(runtime.username), sql.Literal(runtime.password), sql.Identifier(owner.username),
+                           sql.Identifier(owner.database))
+        exists = conn.exec_driver_sql("SELECT 1 FROM pg_roles WHERE rolname = %s", (runtime.username,)).first()
+        steps = [
+            sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}" if exists else "CREATE ROLE {} LOGIN PASSWORD {}").format(who, pw),
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(db, who),
+            sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(who),
+            sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {}").format(who),
+            sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {}").format(who),
+            sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {}").format(me, who),
+            sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO {}").format(me, who),
+        ]
+        for step in steps:
+            conn.exec_driver_sql(step.as_string(raw).replace("%", "%%"))
     engine.dispose()
 
 
 if __name__ == "__main__":
     upgrade()
     try:
-        sync_runtime_password()
-        open("/tmp/sync_status.txt", "w").write("sync ok")
+        ensure_runtime_role()
     except Exception as exc:  # noqa: BLE001 - do not stop the API from starting
-        print(f"Could not sync the runtime database password: {type(exc).__name__}")
-        open("/tmp/sync_status.txt", "w").write(f"sync failed: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}")
+        print(f"Could not set up the runtime database role: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}")

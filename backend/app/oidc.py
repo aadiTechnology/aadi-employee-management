@@ -99,13 +99,6 @@ class OIDCClient:
         return claims
 
 
-def _sync_status() -> str:
-    try:
-        return open('/tmp/sync_status.txt').read()
-    except OSError:
-        return 'no sync status'
-
-
 def _serializer(settings: Settings, salt: str) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.session_secret, salt=salt)
 
@@ -181,7 +174,7 @@ def create_router(settings: Settings, oidc: OIDCClient) -> APIRouter:
             raise
         except Exception as exc:  # noqa: BLE001 - say which step failed; the full error goes to the log
             logger.exception("sign-in failed at %s", step)
-            raise HTTPException(502, f"Sign-in failed at the {step} step ({type(exc).__name__}: {str(exc).splitlines()[0][:240] if str(exc) else ''}). Please tell your administrator. [{_sync_status()}]") from exc
+            raise HTTPException(502, f"Sign-in failed at the {step} step ({type(exc).__name__}). Please tell your administrator.") from exc
         if refusal:
             return HTMLResponse(NO_ACCOUNT_PAGE.format(message=html.escape(refusal), hub=html.escape(settings.identity_issuer_url + "/")), 403)
         session = {"sub": claims["sub"], "tid": claims["tid"], "email": claims.get("email", ""), "name": claims.get("name", ""),

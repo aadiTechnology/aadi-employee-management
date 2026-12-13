@@ -17,6 +17,19 @@ export const EMPLOYMENT_TYPES: { value: string; label: string }[] = [
   { value: "full_time", label: "Full time" }, { value: "part_time", label: "Part time" }, { value: "contract", label: "Contract" }, { value: "intern", label: "Intern" },
 ];
 
+export interface Holiday { id: string; date: string; name: string; weekday: string }
+export interface DayRecord { status: string; check_in: string | null; check_out: string | null; source: string; note: string; marked_by: string }
+export interface Today { date: string; kind: string; holiday_name: string | null; record: DayRecord | null }
+export interface Day { date: string; weekday: string; kind: string; holiday_name: string | null; employed: boolean; record: DayRecord | null }
+export interface MonthView { month: string; today: string; member: { id: string; name: string; email: string }; days: Day[] }
+export interface SummaryRow {
+  member_id: string; name: string; email: string; employee_code: string; working_days: number; present: number; half_day: number; absent: number; unmarked: number; payable_days: number;
+}
+export interface WorkWeek { weekly_off: number[]; weekly_off_names: string[]; timezone: string }
+
+export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export const STATUS_LABELS: Record<string, string> = { present: "Present", half_day: "Half day", absent: "Absent" };
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method, credentials: "same-origin",
@@ -39,5 +52,18 @@ export const api = {
   designations: () => call<{ designations: Designation[] }>("GET", "/designations").then((r) => r.designations),
   addDesignation: (name: string) => call<Designation>("POST", "/designations", { name }),
   updateDesignation: (id: string, b: Record<string, unknown>) => call<Designation>("PATCH", `/designations/${id}`, b),
+  holidays: (year: number) => call<{ year: number; holidays: Holiday[] }>("GET", `/holidays?year=${year}`).then((r) => r.holidays),
+  addHoliday: (date: string, name: string) => call<Holiday>("POST", "/holidays", { date, name }),
+  updateHoliday: (id: string, b: Record<string, unknown>) => call<Holiday>("PATCH", `/holidays/${id}`, b),
+  deleteHoliday: (id: string) => call<void>("DELETE", `/holidays/${id}`),
+  workWeek: () => call<WorkWeek>("GET", "/attendance/settings"),
+  setWorkWeek: (weekly_off: number[], timezone: string) => call<WorkWeek>("PUT", "/attendance/settings", { weekly_off, timezone }),
+  today: () => call<Today>("GET", "/attendance/today"),
+  checkIn: () => call<DayRecord>("POST", "/attendance/check-in"),
+  checkOut: () => call<DayRecord>("POST", "/attendance/check-out"),
+  attendanceMonth: (month: string, memberId: string) => call<MonthView>("GET", `/attendance?month=${month}&member_id=${memberId}`),
+  attendanceSummary: (month: string) => call<{ month: string; holidays_on_working_days: number; rows: SummaryRow[] }>("GET", `/attendance/summary?month=${month}`),
+  markAttendance: (memberId: string, date: string, b: Record<string, unknown>) => call<DayRecord>("PUT", `/attendance/${memberId}/${date}`, b),
+  clearAttendance: (memberId: string, date: string) => call<void>("DELETE", `/attendance/${memberId}/${date}`),
   departments: () => call<Department[]>("GET", "/org/departments"),
 };

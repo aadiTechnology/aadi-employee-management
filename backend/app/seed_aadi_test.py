@@ -73,6 +73,49 @@ def seed() -> bool:
     return True
 
 
+HOLIDAYS_2026 = [("2026-01-26", "Republic Day"), ("2026-03-04", "Holi"), ("2026-05-01", "Maharashtra Day"), ("2026-08-15", "Independence Day"),
+                 ("2026-10-02", "Gandhi Jayanti"), ("2026-11-08", "Diwali (Lakshmi Pujan)"), ("2026-12-25", "Christmas")]  # illustrative, for demos
+
+
+def seed_calendar(today=None) -> bool:
+    """Holidays for 2026, and the previous full month's attendance for every person (mostly present, a few half days, absences and unmarked days).
+    Only adds what is missing, so it is safe to run again. Returns True when something was added."""
+    from datetime import date, timedelta
+
+    from app.models import AttendanceRecord, Holiday
+    from app.org import M
+    from app.workcalendar import day_kind
+
+    added = False
+    today = today or date.today()
+    with database.session() as db:
+        if not db.scalar(select(M.Member).where(M.Member.tenant_id == TENANT_ID)):
+            return False
+        if not db.scalar(select(Holiday).where(Holiday.tenant_id == TENANT_ID)):
+            for d, n in HOLIDAYS_2026:
+                db.add(Holiday(tenant_id=TENANT_ID, holiday_date=date.fromisoformat(d), name=n))
+            added = True
+        last_of_prev = today.replace(day=1) - timedelta(days=1)
+        first_of_prev = last_of_prev.replace(day=1)
+        if not db.scalar(select(AttendanceRecord).where(AttendanceRecord.tenant_id == TENANT_ID, AttendanceRecord.work_date >= first_of_prev,
+                                                       AttendanceRecord.work_date <= last_of_prev)):
+            hol = {date.fromisoformat(d): n for d, n in HOLIDAYS_2026}
+            members = db.scalars(select(M.Member).where(M.Member.tenant_id == TENANT_ID).order_by(M.Member.email)).all()
+            for i, m in enumerate(members):
+                d = first_of_prev
+                while d <= last_of_prev:
+                    if day_kind(d, {5, 6}, hol) == "working":
+                        k = d.day + i
+                        status = "absent" if k % 17 == 0 else "half_day" if k % 11 == 0 else None if k % 19 == 0 else "present"
+                        if status:
+                            db.add(AttendanceRecord(tenant_id=TENANT_ID, member_id=m.id, work_date=d, status=status, source="manual", marked_by="seed",
+                                                    note="sample data"))
+                    d += timedelta(days=1)
+            added = True
+        db.commit()
+    return added
+
+
 def wipe(db) -> dict:
     """Deletes every row of every table except the migration marker."""
     from sqlalchemy import delete
@@ -104,6 +147,7 @@ def main(argv: list[str]) -> int:
             print("Erased:", wipe(db))
             db.commit()
     print("Aadi-Test company added." if seed() else "Aadi-Test company already present; nothing changed.")
+    print("Holidays and sample attendance added." if seed_calendar() else "Holidays and attendance already present; nothing changed.")
     return 0
 
 

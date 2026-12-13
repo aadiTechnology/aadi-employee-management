@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, Designation, Department, EMPLOYMENT_TYPES, Employee, Me } from "./api";
 import OrgAdmin from "./aadi-org/OrgAdmin";
+import AttendancePage from "./Attendance";
+import HolidaysPage from "./Holidays";
 
-type Page = "employees" | "designations" | "people";
+type Page = "employees" | "attendance" | "holidays" | "designations" | "people";
 
 function Errors({ message }: { message: string }) {
   return message ? <div className="err" role="alert">{message}</div> : null;
@@ -165,6 +167,8 @@ export default function App() {
   if (!me) return reason ? <SignedOut reason={reason} /> : <main><p className="muted">Loading...</p></main>;
   const pages: { id: Page; label: string; show: boolean }[] = [
     { id: "employees", label: "Employees", show: me.caps.some((c) => c.startsWith("employees.view")) },
+    { id: "attendance", label: "Attendance", show: me.caps.some((c) => c.startsWith("attendance.view")) },
+    { id: "holidays", label: "Holidays", show: me.caps.includes("holidays.view") },
     { id: "designations", label: "Designations", show: true },
     { id: "people", label: "People and roles", show: me.caps.includes("org.users.view") },
   ];
@@ -186,6 +190,8 @@ export default function App() {
         </header>
         <main id="main">
           {page === "employees" && <EmployeesPage me={me} />}
+          {page === "attendance" && <AttendancePage me={me} />}
+          {page === "holidays" && <HolidaysPage me={me} />}
           {page === "designations" && <DesignationsPage me={me} />}
           {page === "people" && <OrgAdmin base="/api" title="People and roles" />}
         </main>

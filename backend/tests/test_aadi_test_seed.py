@@ -24,3 +24,20 @@ def test_a_seeded_manager_sees_the_team_and_an_employee_sees_themselves(client):
     assert {r["email"] for r in rows} == {seed.email_of(x) for x in ("kalyani", "namrata", "aman", "anjali", "prital", "anushka", "ankita")}
     h = {"X-Dev-Tenant": seed.TENANT_ID, "X-Dev-User": "ident-aman", "X-Dev-Email": seed.email_of("aman")}
     assert [r["email"] for r in client.get("/api/employees", headers=h).json()["employees"]] == [seed.email_of("aman")]
+
+
+def test_seed_calendar_adds_holidays_and_last_months_attendance_once(client):
+    from datetime import date
+
+    from app.models import AttendanceRecord, Holiday
+    assert seed.seed_calendar() is False  # no company yet: nothing to do
+    seed.seed()
+    assert seed.seed_calendar(today=date(2026, 12, 10)) is True
+    assert seed.seed_calendar(today=date(2026, 12, 10)) is False
+    with database.session() as db:
+        assert db.scalar(select(func.count()).select_from(Holiday).where(Holiday.tenant_id == seed.TENANT_ID)) == len(seed.HOLIDAYS_2026)
+        days = db.scalars(select(AttendanceRecord.work_date).where(AttendanceRecord.tenant_id == seed.TENANT_ID)).all()
+        assert days and all(date(2026, 11, 1) <= d <= date(2026, 11, 30) and d.weekday() < 5 for d in days)
+    h = {"X-Dev-Tenant": seed.TENANT_ID, "X-Dev-User": "ident-kalyani", "X-Dev-Email": seed.email_of("kalyani")}
+    rows = client.get("/api/attendance/summary?month=2026-11", headers=h).json()["rows"]
+    assert len(rows) == 7 and all(r["present"] > 0 for r in rows)

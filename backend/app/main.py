@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -16,7 +17,7 @@ from app.auth import CurrentUser, current_user, principal
 from app.config import Settings, load_settings
 from app.identity_client import IdentityClient, IdentityHooks
 from app.org import CATALOG, M
-from app.routers import attendance, employees, holidays, leave, notifications, payroll
+from app.routers import attendance, employees, devices, holidays, leave, notifications, payroll
 
 logger = logging.getLogger("employees")
 
@@ -30,12 +31,24 @@ def create_app(settings: Settings | None = None, oidc_http=None, identity_http=N
     hooks = IdentityHooks(IdentityClient(settings, identity_http))
     app.state.org_hooks = hooks
 
+    base_host = urlparse(settings.app_base_url).netloc
+
     @app.middleware("http")
     async def correlation(request: Request, call_next):
         cid = request.headers.get("x-correlation-id") or uuid.uuid4().hex
         request.state.correlation_id = cid
+        # Cross-site request protection for the cookie session: a browser sends Origin on a cross-site POST, so a state-changing request that carries an
+        # Origin other than this app's own is refused. Requests with a bearer token (the mobile app) do not use the cookie and are not affected.
+        origin = request.headers.get("origin")
+        unsafe = request.method in ("POST", "PUT", "PATCH", "DELETE")
+        if unsafe and origin and not request.headers.get("authorization") and (origin == "null" or urlparse(origin).netloc != base_host):
+            return JSONResponse({"detail": "This request did not come from the app.", "correlation_id": cid}, status_code=403, headers={"X-Correlation-Id": cid})
         response = await call_next(request)
         response.headers["X-Correlation-Id"] = cid
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.url.path.startswith(("/api/", "/auth/")):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.exception_handler(Exception)
@@ -67,7 +80,7 @@ def create_app(settings: Settings | None = None, oidc_http=None, identity_http=N
         else:
             app.include_router(oidc.create_router(settings, oidc.OIDCClient(settings, oidc_http)))
     org_router = create_org_router(get_db=database.get_db, principal=principal, M=M, catalog=CATALOG, hooks=hooks)
-    for router in (employees.router, holidays.router, attendance.router, leave.router, payroll.router, notifications.router, org_router):
+    for router in (employees.router, devices.router, holidays.router, attendance.router, leave.router, payroll.router, notifications.router, org_router):
         app.include_router(router, prefix="/api")
     return app
 

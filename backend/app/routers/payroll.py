@@ -9,7 +9,7 @@ import datetime as dt
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -31,11 +31,11 @@ MAX_MONTHLY_BASE = Decimal("10000000")
 class SalaryIn(BaseModel):
     effective_from: dt.date
     monthly_base: Decimal
-    note: str = ""
+    note: str = Field("", max_length=300)
 
 
 class SettingsIn(BaseModel):
-    company_name: str
+    company_name: str = Field(max_length=120)
 
 
 class RunIn(BaseModel):

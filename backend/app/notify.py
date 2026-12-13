@@ -6,12 +6,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from aadi_org.caps import Access
-from app.models import Notification
+from app import push
+from app.models import Notification, PushDevice
 from app.org import M
 
 
 def notify(db: Session, tenant: str, member_id: str, kind: str, message: str, ref_id: str = "") -> None:
     db.add(Notification(tenant_id=tenant, member_id=member_id, kind=kind, message=message[:300], ref_id=ref_id))
+    tokens = db.scalars(select(PushDevice.token).where(PushDevice.tenant_id == tenant, PushDevice.member_id == member_id)).all()
+    if tokens:
+        push.queue(db, list(tokens), message, kind, ref_id)
 
 
 def approvers_for(db: Session, tenant: str, requester) -> list[str]:

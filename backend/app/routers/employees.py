@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -19,38 +19,38 @@ router = APIRouter(tags=["employees"])
 
 
 class DesignationIn(BaseModel):
-    name: str
+    name: str = Field(max_length=120)
 
 
 class DesignationPatch(BaseModel):
     model_config = {"extra": "forbid"}
-    name: str | None = None
+    name: str | None = Field(None, max_length=120)
     active: bool | None = None
 
 
 class EmployeeIn(BaseModel):
-    email: str
-    name: str = ""
+    email: str = Field(max_length=200)
+    name: str = Field("", max_length=200)
     role_id: str | None = None
     department_id: str | None = None
     manager_id: str | None = None
     designation_id: str | None = None
-    employee_code: str = ""
+    employee_code: str = Field("", max_length=30)
     joining_date: date | None = None
     employment_type: str = "full_time"
-    work_location: str = ""
+    work_location: str = Field("", max_length=120)
 
 
 class EmployeePatch(BaseModel):
     model_config = {"extra": "forbid"}
-    name: str | None = None
+    name: str | None = Field(None, max_length=200)
     department_id: str | None = None
     manager_id: str | None = None
     designation_id: str | None = None
-    employee_code: str | None = None
+    employee_code: str | None = Field(None, max_length=30)
     joining_date: date | None = None
     employment_type: str | None = None
-    work_location: str | None = None
+    work_location: str | None = Field(None, max_length=120)
     exit_date: date | None = None
 
 

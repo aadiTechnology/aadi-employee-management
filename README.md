@@ -58,3 +58,10 @@ In the `aadi-org-kit` repository: `python tools/vendor.py install --backend <her
 - **Who sees salaries**: only the Payroll role and administrators (`payroll.view:all`, `payroll.manage`). Everyone else sees only their own final payslips (`payroll.view:own`). The HR administrator role has no payroll capability by default; a company can give it one in People and roles.
 - The payslip shows the company name set on the Payroll screen.
 
+## Mobile app, push and hardening (Sprint 5)
+
+- **`mobile/`** is an Expo app (check in/out, leave with approvals, payslips as PDF, notices, push). See `mobile/README.md`. Accounts the owner must create (Expo, Firebase/Apple, stores) are listed in `docs/MOBILE.md`.
+- **Mobile sign-in** uses Identity's browser flow with a one-time code and a secret held by the phone (`/auth/mobile/exchange`); the API accepts the resulting bearer token next to the cookie. Tokens last 7 days.
+- **Push**: phones register at `POST /api/devices`; a notice creates a push after the transaction commits (`backend/app/push.py`). Failures never affect the request.
+- **Hardening**: cross-site request guard (a state-changing request carrying a foreign `Origin` and no bearer token is refused), `no-store` on API responses, security headers and a Content-Security-Policy on the web pages, 1 MB request limit, length limits on text fields, rate limit on the mobile code exchange, and sign-in tests with a fake Identity.
+

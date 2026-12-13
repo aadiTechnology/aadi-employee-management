@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 import httpx
 import jwt
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from jwt.algorithms import RSAAlgorithm
@@ -26,6 +27,7 @@ from sqlalchemy import select
 from app import db as database
 from app.config import Settings
 from app.models import AppUser, utcnow
+from app.ratelimit import Limiter, client_ip
 
 logger = logging.getLogger("employees")
 
@@ -33,6 +35,9 @@ SESSION_COOKIE = "employees_session"
 TX_COOKIE = "employees_oidc"
 SESSION_SECONDS = 8 * 3600
 TX_SECONDS = 600
+MOBILE_SESSION_SECONDS = 7 * 24 * 3600
+MOBILE_CODE_SECONDS = 120
+MOBILE_SCHEMES = ('aadiemployees',)  # the app's own address scheme; Expo Go's exp:// is accepted only outside production
 JWKS_TTL = 600
 
 
@@ -109,11 +114,19 @@ NO_ACCOUNT_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 
 
 def read_session(request: Request) -> dict | None:
+    """The signed-in person: from the browser's cookie, or from a bearer token (the mobile app, which has no cookie)."""
+    settings = request.app.state.settings
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        try:
+            return _serializer(settings, "mobile-session").loads(auth[7:].strip(), max_age=MOBILE_SESSION_SECONDS)
+        except BadSignature:
+            return None
     raw = request.cookies.get(SESSION_COOKIE)
     if not raw:
         return None
     try:
-        return _serializer(request.app.state.settings, "session").loads(raw, max_age=SESSION_SECONDS)
+        return _serializer(settings, "session").loads(raw, max_age=SESSION_SECONDS)
     except BadSignature:
         return None
 
@@ -143,14 +156,46 @@ def record_login(claims: dict) -> str | None:
         return None if member is not None else "You do not have an account in Employee Management yet. Ask your administrator to add you, then sign in again."
 
 
+class MobileExchange(BaseModel):
+    code: str
+    verifier: str
+
+
+_exchange_limit = Limiter(10, 60)
+_used_codes: dict[str, float] = {}
+
+
+def _use_once(jti: str) -> bool:
+    """True the first time a code is presented. Remembered for as long as a code is valid."""
+    now = time.time()
+    for k in [k for k, t in _used_codes.items() if now - t > MOBILE_CODE_SECONDS + 5]:
+        _used_codes.pop(k, None)
+    if jti in _used_codes:
+        return False
+    _used_codes[jti] = now
+    return True
+
+
+def _mobile_redirect_ok(settings: Settings, redirect: str) -> bool:
+    scheme = redirect.split("://", 1)[0].lower() if "://" in redirect else ""
+    return scheme in MOBILE_SCHEMES or (scheme == "exp" and not settings.is_production)
+
+
 def create_router(settings: Settings, oidc: OIDCClient) -> APIRouter:
     router = APIRouter()
 
     @router.get("/auth/login")
-    def login(tenant: str | None = None):
+    def login(tenant: str | None = None, mobile_redirect: str = "", challenge: str = ""):
+        """Browser sign-in. For the mobile app: mobile_redirect (the app's own address) and challenge (the SHA-256 of a secret only the app knows, base64url)
+        say where to hand the result back; the browser flow is otherwise the same."""
         state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
+        tx = {"s": state, "n": nonce, "v": verifier}
+        if mobile_redirect:
+            if not _mobile_redirect_ok(settings, mobile_redirect) or not 20 <= len(challenge) <= 100:
+                raise HTTPException(400, "This app address is not allowed.")
+            tx.update(mr=mobile_redirect, ch=challenge)
         resp = RedirectResponse(oidc.authorize_url(state, nonce, verifier, tenant), 303)
-        _set_cookie(resp, TX_COOKIE, _serializer(settings, "tx").dumps({"s": state, "n": nonce, "v": verifier}), settings, TX_SECONDS)
+        _set_cookie(resp, TX_COOKIE, _serializer(settings, "tx").dumps(tx), settings, TX_SECONDS)
         return resp
 
     @router.get("/auth/callback")
@@ -179,10 +224,31 @@ def create_router(settings: Settings, oidc: OIDCClient) -> APIRouter:
             return HTMLResponse(NO_ACCOUNT_PAGE.format(message=html.escape(refusal), hub=html.escape(settings.identity_issuer_url + "/")), 403)
         session = {"sub": claims["sub"], "tid": claims["tid"], "email": claims.get("email", ""), "name": claims.get("name", ""),
                    "slug": claims.get("tenant_slug", "")}
+        if tx.get("mr"):  # the mobile app: hand it a short-lived one-time code instead of a cookie
+            code = _serializer(settings, "mobile-code").dumps({"session": session, "ch": tx["ch"], "jti": secrets.token_urlsafe(12)})
+            resp = RedirectResponse(f"{tx['mr']}{'&' if '?' in tx['mr'] else '?'}{urlencode({'code': code})}", 303)
+            resp.delete_cookie(TX_COOKIE, path="/")
+            return resp
         resp = RedirectResponse("/", 303)
         _set_cookie(resp, SESSION_COOKIE, _serializer(settings, "session").dumps(session), settings, SESSION_SECONDS)
         resp.delete_cookie(TX_COOKIE, path="/")
         return resp
+
+    @router.post("/auth/mobile/exchange")
+    def mobile_exchange(body: MobileExchange, request: Request):
+        """The app swaps the one-time code (plus the secret whose SHA-256 it gave at sign-in) for a bearer token it keeps."""
+        _exchange_limit.check(client_ip(request))
+        try:
+            data = _serializer(settings, "mobile-code").loads(body.code, max_age=MOBILE_CODE_SECONDS)
+        except BadSignature:
+            raise HTTPException(400, "The sign-in code is not valid or has expired. Sign in again.") from None
+        expected = _b64u(hashlib.sha256(body.verifier.encode()).digest())
+        if not secrets.compare_digest(expected, data["ch"]):
+            raise HTTPException(400, "The sign-in code is not valid or has expired. Sign in again.")
+        if not _use_once(data["jti"]):
+            raise HTTPException(400, "The sign-in code has already been used. Sign in again.")
+        token = _serializer(settings, "mobile-session").dumps(data["session"])
+        return {"token": token, "expires_in": MOBILE_SESSION_SECONDS}
 
     @router.get("/auth/logout")
     def logout():

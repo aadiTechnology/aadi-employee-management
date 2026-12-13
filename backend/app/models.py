@@ -199,3 +199,14 @@ class PayrollLine(Tenanted, Base):
     earned: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     loss_of_pay: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     net_pay: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
+class PushDevice(Tenanted, Base):
+    """A phone that signed in to the mobile app and agreed to notices. The token is an Expo push token; a token belongs to one person at a time."""
+
+    __tablename__ = "push_devices"
+    __table_args__ = (UniqueConstraint("token", name="uq_push_token"), Index("ix_push_member", "tenant_id", "member_id"))
+    member_id: Mapped[str] = mapped_column(String(36))
+    token: Mapped[str] = mapped_column(String(200))
+    platform: Mapped[str] = mapped_column(String(10), default="")
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,7 +35,7 @@ class MarkIn(BaseModel):
     status: str
     check_in: str | None = None   # HH:MM in the company's time zone
     check_out: str | None = None
-    note: str = ""
+    note: str = Field("", max_length=300)
 
 
 def _hhmm(dt: datetime | None, tz) -> str | None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,13 +21,13 @@ router = APIRouter(tags=["holidays"])
 
 class HolidayIn(BaseModel):
     date: dt.date
-    name: str
+    name: str = Field(max_length=120)
 
 
 class HolidayPatch(BaseModel):
     model_config = {"extra": "forbid"}
     date: dt.date | None = None
-    name: str | None = None
+    name: str | None = Field(None, max_length=120)
 
 
 def _out(h: Holiday) -> dict:

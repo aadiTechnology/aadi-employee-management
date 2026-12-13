@@ -13,7 +13,7 @@ import datetime as dt
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
@@ -33,14 +33,14 @@ AHEAD_DAYS = 366
 
 
 class TypeIn(BaseModel):
-    name: str
+    name: str = Field(max_length=80)
     paid: bool = True
     yearly_days: float = 0
 
 
 class TypePatch(BaseModel):
     model_config = {"extra": "forbid"}
-    name: str | None = None
+    name: str | None = Field(None, max_length=80)
     yearly_days: float | None = None
     active: bool | None = None
 
@@ -50,11 +50,11 @@ class RequestIn(BaseModel):
     start_date: dt.date
     end_date: dt.date
     half_day: bool = False
-    reason: str = ""
+    reason: str = Field("", max_length=500)
 
 
 class DecisionIn(BaseModel):
-    note: str = ""
+    note: str = Field("", max_length=500)
 
 
 def _svc(db: Session) -> OrgService:

@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import html
+import logging
 import secrets
 import time
 from urllib.parse import urlencode
@@ -25,6 +26,8 @@ from sqlalchemy import select
 from app import db as database
 from app.config import Settings
 from app.models import AppUser, utcnow
+
+logger = logging.getLogger("employees")
 
 SESSION_COOKIE = "employees_session"
 TX_COOKIE = "employees_oidc"
@@ -160,9 +163,18 @@ def create_router(settings: Settings, oidc: OIDCClient) -> APIRouter:
             raise HTTPException(400, "The sign-in request expired. Please try again.") from exc
         if not code or not secrets.compare_digest(tx["s"], state):
             raise HTTPException(400, "The sign-in response does not match the request.")
-        tokens = oidc.exchange(code, tx["v"])
-        claims = oidc.verify_id_token(tokens.get("id_token", ""), tx["n"])
-        refusal = record_login(claims)
+        step = "token exchange"
+        try:
+            tokens = oidc.exchange(code, tx["v"])
+            step = "token check"
+            claims = oidc.verify_id_token(tokens.get("id_token", ""), tx["n"])
+            step = "account lookup"
+            refusal = record_login(claims)
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - say which step failed; the full error goes to the log
+            logger.exception("sign-in failed at %s", step)
+            raise HTTPException(502, f"Sign-in failed at the {step} step ({type(exc).__name__}). Please tell your administrator.") from exc
         if refusal:
             return HTMLResponse(NO_ACCOUNT_PAGE.format(message=html.escape(refusal), hub=html.escape(settings.identity_issuer_url + "/")), 403)
         session = {"sub": claims["sub"], "tid": claims["tid"], "email": claims.get("email", ""), "name": claims.get("name", ""),

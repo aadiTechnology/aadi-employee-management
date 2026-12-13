@@ -45,5 +45,7 @@ if __name__ == "__main__":
     upgrade()
     try:
         sync_runtime_password()
+        open("/tmp/sync_status.txt", "w").write("sync ok")
     except Exception as exc:  # noqa: BLE001 - do not stop the API from starting
         print(f"Could not sync the runtime database password: {type(exc).__name__}")
+        open("/tmp/sync_status.txt", "w").write(f"sync failed: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}")

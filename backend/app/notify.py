@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from aadi_org.caps import Access
-from app import push
+from app import push, sharedsvc
 from app.models import Notification, PushDevice
 from app.org import M
 
@@ -16,6 +18,25 @@ def notify(db: Session, tenant: str, member_id: str, kind: str, message: str, re
     tokens = db.scalars(select(PushDevice.token).where(PushDevice.tenant_id == tenant, PushDevice.member_id == member_id)).all()
     if tokens:
         push.queue(db, list(tokens), message, kind, ref_id)
+    _email(db, tenant, member_id, kind, message, ref_id)
+
+
+EMAIL_SUBJECTS = {"leave.requested": "New leave request", "leave.approved": "Your leave was approved", "leave.rejected": "Your leave was not approved",
+                  "leave.cancelled": "A leave request was cancelled", "payslip.ready": "Your payslip is ready"}
+
+
+def _email(db: Session, tenant: str, member_id: str, kind: str, message: str, ref_id: str) -> None:
+    """Also email the notice through the shared Email service when it is configured. Best effort: never raises, never blocks the change."""
+    svc = sharedsvc.current
+    if svc is None or not svc.email_enabled or kind not in EMAIL_SUBJECTS:
+        return
+    try:
+        member = db.get(M.Member, member_id)
+        if member is None or not member.email:
+            return
+        svc.send_email(tenant, [member.email], EMAIL_SUBJECTS[kind], f"{message}\n\nOpen Aadi Employee Management to see the details.", f"{kind}:{ref_id}:{member_id}")
+    except Exception:  # noqa: BLE001
+        logging.getLogger("employees.shared").exception("email notice failed")
 
 
 def approvers_for(db: Session, tenant: str, requester) -> list[str]:

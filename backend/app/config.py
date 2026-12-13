@@ -27,6 +27,8 @@ class Settings:
     identity_product_secret: str = ""  # lets this product enrol its people in Aadi Identity
     identity_service_client_id: str = ""  # preferred way to call Identity: a service client for audience "identity"
     identity_service_client_secret: str = ""
+    email_service_url: str = ""  # Aadi shared Email service (audience "email"); blank = no email, in-app notices only
+    document_service_url: str = ""  # Aadi shared Document service (audience "document"); blank = payslips generated on demand, not stored
     identity_issuer_also_accept: tuple[str, ...] = ()  # extra issuer addresses trusted during an issuer move (ADR-014)
 
     @property
@@ -50,6 +52,8 @@ def load_settings(env=None) -> Settings:
         identity_product_secret=e.get("IDENTITY_PRODUCT_SECRET", "").strip(),
         identity_service_client_id=e.get("IDENTITY_SERVICE_CLIENT_ID", "").strip(),
         identity_service_client_secret=e.get("IDENTITY_SERVICE_CLIENT_SECRET", "").strip(),
+        email_service_url=e.get("EMAIL_SERVICE_URL", "").strip().rstrip("/"),
+        document_service_url=e.get("DOCUMENT_SERVICE_URL", "").strip().rstrip("/"),
     )
     if s.is_production and s.auth_mode == "dev":
         raise RuntimeError("AUTH_MODE=dev is not allowed when APP_ENV=production.")

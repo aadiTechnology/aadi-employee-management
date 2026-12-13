@@ -15,6 +15,7 @@ from app import db as database
 from app import oidc
 from app.auth import CurrentUser, current_user, principal
 from app.config import Settings, load_settings
+from app import sharedsvc
 from app.identity_client import IdentityClient, IdentityHooks
 from app.org import CATALOG, M
 from app.routers import attendance, employees, devices, holidays, leave, notifications, payroll
@@ -28,7 +29,9 @@ def create_app(settings: Settings | None = None, oidc_http=None, identity_http=N
     app.state.settings = settings
     if settings.database_url:
         database.init_db(settings.database_url)
-    hooks = IdentityHooks(IdentityClient(settings, identity_http))
+    ident = IdentityClient(settings, identity_http)
+    hooks = IdentityHooks(ident)
+    sharedsvc.configure(sharedsvc.SharedServices(settings.email_service_url, settings.document_service_url, ident, identity_http) if (settings.email_service_url or settings.document_service_url) else None)
     app.state.org_hooks = hooks
 
     base_host = urlparse(settings.app_base_url).netloc

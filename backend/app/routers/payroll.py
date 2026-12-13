@@ -20,6 +20,7 @@ from app.models import AttendanceSettings, PayrollLine, PayrollRun, SalaryStruct
 from app.notify import notify
 from app.org import CATALOG, M
 from app.payrollcalc import compute_month, money
+from app import sharedsvc
 from app.payslip import build_payslip, month_title
 from app.workcalendar import get_settings, month_bounds, today_in
 
@@ -218,6 +219,7 @@ def calculate_run(b: RunIn, user: CurrentUser = Depends(require_cap("payroll.man
     result = _calculate(db, user, run)
     _svc(db).audit(user.tenant_id, user.email or user.user_id, "payroll.calculated", "payroll_run", run.id, month=b.month, people=len(result["lines"]))
     db.commit()
+    _store_payslips(db, run)
     return _detail(db, user, run, result["missing_salary"])
 
 
@@ -264,7 +266,31 @@ def reopen(month: str, user: CurrentUser = Depends(require_cap("payroll.manage")
     run.status, run.finalised_at, run.finalised_by = "draft", None, ""
     _svc(db).audit(user.tenant_id, user.email or user.user_id, "payroll.reopened", "payroll_run", run.id, month=month)
     db.commit()
+    _drop_stored_payslips(db, run)
     return _detail(db, user, run)
+
+
+def _slip_ref(run: PayrollRun, member_id: str) -> str:
+    return f"payslip:{run.month}:{member_id}"
+
+
+def _store_payslips(db: Session, run: PayrollRun) -> None:
+    """Keeps each payslip PDF in the shared Document service (best effort: if it is off or down, payslips are still generated on demand)."""
+    svc = sharedsvc.current
+    if svc is None or not svc.document_enabled:
+        return
+    for line in db.scalars(select(PayrollLine).where(PayrollLine.run_id == run.id)).all():
+        pdf = build_payslip(run.company_name, run.month, line, run.month_working_days)
+        svc.store_document(run.tenant_id, f"payslip-{run.month}-{line.employee_code or 'employee'}.pdf", pdf, "application/pdf", _slip_ref(run, line.member_id))
+
+
+def _drop_stored_payslips(db: Session, run: PayrollRun) -> None:
+    """A reopened month will be recalculated, so its stored payslips would be wrong: remove them."""
+    svc = sharedsvc.current
+    if svc is None or not svc.document_enabled:
+        return
+    for line in db.scalars(select(PayrollLine).where(PayrollLine.run_id == run.id)).all():
+        svc.delete_documents(run.tenant_id, _slip_ref(run, line.member_id))
 
 
 # ---- payslips -------------------------------------------------------------------------------------------------------------------
@@ -291,7 +317,12 @@ def my_payslips(user: CurrentUser = Depends(require_cap("payroll.view")), db: Se
 @router.get("/payroll/runs/{month}/payslips/{member_id}.pdf")
 def payslip_pdf(month: str, member_id: str, user: CurrentUser = Depends(require_cap("payroll.view")), db: Session = Depends(database.get_db)):
     run, line = _final_line(db, user, month, member_id)
-    pdf = build_payslip(run.company_name, run.month, line, run.month_working_days)
+    pdf = None
+    svc = sharedsvc.current
+    if svc is not None and svc.document_enabled and run.status == "final":  # a final month's payslip may come from the Document service
+        found = svc.find_document(run.tenant_id, _slip_ref(run, member_id))
+        pdf = svc.get_document(run.tenant_id, found) if found else None
+    pdf = pdf or build_payslip(run.company_name, run.month, line, run.month_working_days)
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="payslip-{run.month}-{line.employee_code or "employee"}.pdf"',
                                                                 "Cache-Control": "no-store"})
 

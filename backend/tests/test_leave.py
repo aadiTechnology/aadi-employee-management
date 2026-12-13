@@ -317,3 +317,33 @@ def test_migration_adds_leave_capabilities_without_changing_edits():
     assert m.with_new_caps("manager", ["leave.view:all"]) == ["leave.view:all", "leave.request", "leave.approve:team"]  # an edited scope is kept
     assert m.with_new_caps("employee", m.with_new_caps("employee", [])) == m.with_new_caps("employee", [])
     assert m.with_new_caps("custom", ["x"]) == ["x"]
+
+
+def test_creating_the_default_types_survives_another_request_getting_there_first(client):
+    """Several requests arrive together the first time a company opens Leave. Simulate the loser of that race: its first look finds nothing, but by the time
+    it inserts, another request has already made the types."""
+    from types import SimpleNamespace
+
+    from app import db as database
+    from app.routers.leave import ensure_types
+
+    class Stale:
+        def __init__(self, real):
+            self.real, self.first = real, True
+
+        def scalars(self, *a, **k):
+            if self.first:
+                self.first = False
+                return SimpleNamespace(all=lambda: [])
+            return self.real.scalars(*a, **k)
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+    with database.session() as winner:
+        ensure_types(winner, "race-co")
+        winner.commit()
+    with database.session() as loser:
+        rows = ensure_types(Stale(loser), "race-co")
+        loser.commit()
+    assert [t.name for t in rows] == ["Paid leave", "Unpaid leave"]

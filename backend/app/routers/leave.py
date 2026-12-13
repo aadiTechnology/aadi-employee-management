@@ -15,12 +15,13 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from aadi_org.service import OrgService
 from app import db as database
 from app.auth import CurrentUser, current_user, require_cap
-from app.models import DEFAULT_PAID_LEAVE_DAYS, EmployeeProfile, LeaveRequest, LeaveType, utcnow
+from app.models import DEFAULT_PAID_LEAVE_DAYS, EmployeeProfile, LeaveRequest, LeaveType, new_id, utcnow
 from app.notify import approvers_for, notify
 from app.org import CATALOG, M
 from app.workcalendar import day_kind, get_settings, holidays_between, today_in, visible_ids
@@ -61,12 +62,15 @@ def _svc(db: Session) -> OrgService:
 
 
 def ensure_types(db: Session, tenant: str) -> list[LeaveType]:
-    """Every company starts with Paid leave and Unpaid leave; HR can change the yearly days and add more."""
-    rows = db.scalars(select(LeaveType).where(LeaveType.tenant_id == tenant).order_by(LeaveType.paid.desc(), LeaveType.name)).all()
+    """Every company starts with Paid leave and Unpaid leave; HR can change the yearly days and add more.
+    Several requests can arrive together the first time a company opens Leave, so the insert ignores a type another request has just made."""
+    stmt = select(LeaveType).where(LeaveType.tenant_id == tenant).order_by(LeaveType.paid.desc(), LeaveType.name)
+    rows = db.scalars(stmt).all()
     if not rows:
-        rows = [LeaveType(tenant_id=tenant, name="Paid leave", paid=True, yearly_days=DEFAULT_PAID_LEAVE_DAYS), LeaveType(tenant_id=tenant, name="Unpaid leave", paid=False, yearly_days=0)]
-        db.add_all(rows)
-        db.flush()
+        defaults = [("Paid leave", True, DEFAULT_PAID_LEAVE_DAYS), ("Unpaid leave", False, 0)]
+        db.execute(pg_insert(LeaveType).values([{"id": new_id(), "tenant_id": tenant, "created_at": utcnow(), "name": n, "paid": p, "yearly_days": d, "active": True}
+                                                for n, p, d in defaults]).on_conflict_do_nothing(index_elements=["tenant_id", "name"]))
+        rows = db.scalars(stmt).all()
     return rows
 
 

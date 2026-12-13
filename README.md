@@ -1,7 +1,7 @@
 # Aadi Employee Management
 
 A separate Aadi product for the employee master record, built on `aadi-org-kit` (people, departments, roles and the audit log) and signed in through Aadi Identity.
-Planned HR scope: employee records (Sprint 1), holidays and attendance (2, built), leave and approval (3, built; email moved to a later sprint), salary calculation and payslips (4), a mobile app (5).
+Planned HR scope: employee records (Sprint 1), holidays and attendance (2, built), leave and approval (3, built; email moved to a later sprint), salary calculation and payslips (4, built; the shared document service moved to a later sprint), a mobile app (5).
 
 | Part | Where |
 |---|---|
@@ -47,4 +47,14 @@ In the `aadi-org-kit` repository: `python tools/vendor.py install --backend <her
 - **Attendance**: approved leave shows in the monthly summary as paid or unpaid leave. Payable days = present + half days x 0.5 + approved paid leave. A day that already has an attendance record is counted once, from the record.
 - Capabilities: `leave.view` (all/team/own), `leave.request`, `leave.approve` (all/team), `leave.manage`. Migration `0004` gives them to the built-in roles of existing companies.
 - Not in this sprint: carry-forward, pro-rating for people who join mid-year, email notices.
+
+## Salary and payslips (Sprint 4)
+
+- **Pay is worked out from base salary, attendance and approved leave only.** No PF, ESI, professional tax or TDS. The rules are written at the top of `backend/app/payrollcalc.py`.
+- **Monthly base salary** is set per person from a date; history is kept. The salary in force on the last day of a month applies to that whole month.
+- **A month's pay**: payable days = the person's working days in the month (not weekly offs or holidays, inside their joining and exit dates) minus unpaid days. Unpaid days: a half day counts 0.5, an absence 1, an approved unpaid leave day 1, and a day with neither attendance nor leave ("not marked") 1. Approved paid leave is paid. A day with an attendance record is counted from the record, not as leave. Net pay = base x payable days / the company's working days in the month, rounded to two decimals (half up). So someone who joined mid-month is paid from their joining date.
+- **Runs**: Payroll calculates a draft for a month (as often as needed), then finalises it after the month ends. Unmarked days need an explicit confirmation. Finalising freezes the figures, tells each person their payslip is ready, and shows the payslip to them. Reopening a final month is possible and is recorded. A salary effective in or before a final month cannot be changed until it is reopened.
+- **Payslip PDF**: generated on demand from the saved figures (nothing is stored). Names the built-in PDF font cannot print (for example Devanagari) appear as `?` until a Unicode font is bundled.
+- **Who sees salaries**: only the Payroll role and administrators (`payroll.view:all`, `payroll.manage`). Everyone else sees only their own final payslips (`payroll.view:own`). The HR administrator role has no payroll capability by default; a company can give it one in People and roles.
+- The payslip shows the company name set on the Payroll screen.
 

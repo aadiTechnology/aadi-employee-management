@@ -18,7 +18,7 @@ from app.auth import CurrentUser, current_user, require_cap
 from app.models import ATTENDANCE_STATUSES, AttendanceRecord, AttendanceSettings, EmployeeProfile
 from app.leaveutil import approved_leave_by_day
 from app.org import CATALOG, M
-from app.workcalendar import day_kind, get_settings, holidays_between, month_bounds, today_in, visible_ids, zone
+from app.workcalendar import day_kind, employed_on, get_settings, holidays_between, month_bounds, today_in, visible_ids, zone
 
 router = APIRouter(tags=["attendance"])
 
@@ -73,10 +73,7 @@ def _profile(db: Session, tenant: str, member_id: str) -> EmployeeProfile | None
     return db.scalar(select(EmployeeProfile).where(EmployeeProfile.tenant_id == tenant, EmployeeProfile.member_id == member_id))
 
 
-def _employed_on(profile: EmployeeProfile | None, d: date) -> bool:
-    if profile is None:
-        return True
-    return (profile.joining_date is None or d >= profile.joining_date) and (profile.exit_date is None or d <= profile.exit_date)
+_employed_on = employed_on
 
 
 def _record(db: Session, tenant: str, member_id: str, d: date) -> AttendanceRecord | None:

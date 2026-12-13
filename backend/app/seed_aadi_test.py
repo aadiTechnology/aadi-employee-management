@@ -150,6 +150,26 @@ def seed_leave(today=None) -> bool:
     return True
 
 
+def seed_salaries() -> bool:
+    """A sample monthly base salary for each person (made up, for demos), effective from their joining date. Adds nothing when salaries exist."""
+    from decimal import Decimal
+
+    from app.models import EmployeeProfile, SalaryStructure
+    from app.org import M
+
+    with database.session() as db:
+        members = db.scalars(select(M.Member).where(M.Member.tenant_id == TENANT_ID).order_by(M.Member.email)).all()
+        if not members or db.scalar(select(SalaryStructure).where(SalaryStructure.tenant_id == TENANT_ID)):
+            return False
+        profiles = {p.member_id: p for p in db.scalars(select(EmployeeProfile).where(EmployeeProfile.tenant_id == TENANT_ID)).all()}
+        for i, m in enumerate(members):
+            joined = profiles[m.id].joining_date if m.id in profiles and profiles[m.id].joining_date else None
+            db.add(SalaryStructure(tenant_id=TENANT_ID, member_id=m.id, effective_from=joined or __import__("datetime").date(2025, 1, 1),
+                                   monthly_base=Decimal(30000 + 5000 * (i % 9)), note="sample data", set_by="seed"))
+        db.commit()
+    return True
+
+
 def wipe(db) -> dict:
     """Deletes every row of every table except the migration marker."""
     from sqlalchemy import delete
@@ -183,6 +203,7 @@ def main(argv: list[str]) -> int:
     print("Aadi-Test company added." if seed() else "Aadi-Test company already present; nothing changed.")
     print("Holidays and sample attendance added." if seed_calendar() else "Holidays and attendance already present; nothing changed.")
     print("Sample leave added." if seed_leave() else "Leave already present; nothing changed.")
+    print("Sample salaries added." if seed_salaries() else "Salaries already present; nothing changed.")
     return 0
 
 

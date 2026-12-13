@@ -4,9 +4,10 @@ import OrgAdmin from "./aadi-org/OrgAdmin";
 import AttendancePage from "./Attendance";
 import HolidaysPage from "./Holidays";
 import LeavePage from "./Leave";
+import PayrollPage from "./Payroll";
 import Notices from "./Notices";
 
-type Page = "employees" | "attendance" | "leave" | "holidays" | "designations" | "people";
+type Page = "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people";
 
 function Errors({ message }: { message: string }) {
   return message ? <div className="err" role="alert">{message}</div> : null;
@@ -171,6 +172,7 @@ export default function App() {
     { id: "employees", label: "Employees", show: me.caps.some((c) => c.startsWith("employees.view")) },
     { id: "attendance", label: "Attendance", show: me.caps.some((c) => c.startsWith("attendance.view")) },
     { id: "leave", label: "Leave", show: me.caps.some((c) => c.startsWith("leave.view") || c === "leave.request") },
+    { id: "payroll", label: "Payroll", show: me.caps.some((c) => c.startsWith("payroll.")) },
     { id: "holidays", label: "Holidays", show: me.caps.includes("holidays.view") },
     { id: "designations", label: "Designations", show: true },
     { id: "people", label: "People and roles", show: me.caps.includes("org.users.view") },
@@ -196,6 +198,7 @@ export default function App() {
           {page === "employees" && <EmployeesPage me={me} />}
           {page === "attendance" && <AttendancePage me={me} />}
           {page === "leave" && <LeavePage me={me} />}
+          {page === "payroll" && <PayrollPage me={me} />}
           {page === "holidays" && <HolidaysPage me={me} />}
           {page === "designations" && <DesignationsPage me={me} />}
           {page === "people" && <OrgAdmin base="/api" title="People and roles" />}

@@ -67,3 +67,10 @@ def visible_ids(db: Session, user: CurrentUser, cap: str) -> set[str] | None:
     if scope == "team":
         mine |= set(db.scalars(select(M.Member.id).where(M.Member.tenant_id == user.tenant_id, M.Member.manager_id == user.member_id)).all())
     return mine
+
+
+def employed_on(profile, d: date) -> bool:
+    """Whether the person's employment dates (joining and exit, when set) include this day."""
+    if profile is None:
+        return True
+    return (profile.joining_date is None or d >= profile.joining_date) and (profile.exit_date is None or d <= profile.exit_date)

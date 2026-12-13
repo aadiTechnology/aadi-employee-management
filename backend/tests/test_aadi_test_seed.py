@@ -53,3 +53,12 @@ def test_seed_leave_adds_sample_requests_once(client):
     assert sorted(r["status"] for r in rows) == ["approved", "pending", "rejected"]
     mgr = {"X-Dev-Tenant": seed.TENANT_ID, "X-Dev-User": "ident-kalyani", "X-Dev-Email": seed.email_of("kalyani")}
     assert [r["member"]["email"] for r in client.get("/api/leave/requests?to_approve=true", headers=mgr).json()["requests"]] == [seed.email_of("anjali")]
+
+
+def test_seed_salaries_adds_one_per_person_once(client):
+    from app.models import SalaryStructure
+    assert seed.seed_salaries() is False
+    seed.seed()
+    assert seed.seed_salaries() is True and seed.seed_salaries() is False
+    with database.session() as db:
+        assert db.scalar(select(func.count()).select_from(SalaryStructure).where(SalaryStructure.tenant_id == seed.TENANT_ID)) == 15

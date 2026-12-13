@@ -37,6 +37,19 @@ export interface LeaveRequest {
 }
 export interface Notice { id: string; kind: string; message: string; ref_id: string; read: boolean; created_at: string }
 
+export interface SalaryEntry { effective_from: string; monthly_base: number; note: string; set_by: string }
+export interface SalaryPerson { member_id: string; name: string; email: string; current: SalaryEntry | null }
+export interface PayLine {
+  member_id: string; name: string; employee_code: string; designation: string; monthly_base: number; employed_working_days: number; present: number; half_day: number;
+  absent: number; unmarked: number; leave_paid: number; leave_unpaid: number; unpaid_days: number; payable_days: number; earned: number; loss_of_pay: number; net_pay: number;
+}
+export interface PayRun {
+  month: string; status: string; month_working_days: number; company_name: string; calculated_at: string | null; finalised_at: string | null; finalised_by: string;
+  lines: PayLine[]; total_net_pay?: number; people_with_unmarked_days?: number; missing_salary?: string[];
+}
+export interface RunHead { month: string; status: string }
+export interface MyPayslip { month: string; net_pay: number; payable_days: number }
+
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 export const STATUS_LABELS: Record<string, string> = { present: "Present", half_day: "Half day", absent: "Absent" };
 
@@ -87,5 +100,15 @@ export const api = {
   notices: () => call<{ unread: number; items: Notice[] }>("GET", "/notifications"),
   readNotice: (id: string) => call<void>("POST", `/notifications/${id}/read`),
   readAllNotices: () => call<void>("POST", "/notifications/read-all"),
+  salaries: () => call<{ people: SalaryPerson[] }>("GET", "/payroll/salaries").then((r) => r.people),
+  setSalary: (memberId: string, b: Record<string, unknown>) => call<SalaryEntry>("PUT", `/payroll/salary/${memberId}`, b),
+  payrollSettings: () => call<{ company_name: string }>("GET", "/payroll/settings"),
+  setPayrollSettings: (company_name: string) => call<{ company_name: string }>("PUT", "/payroll/settings", { company_name }),
+  payrollRuns: () => call<{ runs: RunHead[] }>("GET", "/payroll/runs").then((r) => r.runs),
+  calculateRun: (month: string) => call<PayRun>("POST", "/payroll/runs", { month }),
+  getRun: (month: string) => call<PayRun>("GET", `/payroll/runs/${month}`),
+  finalizeRun: (month: string, confirm_unmarked: boolean) => call<PayRun>("POST", `/payroll/runs/${month}/finalize`, { confirm_unmarked }),
+  reopenRun: (month: string) => call<PayRun>("POST", `/payroll/runs/${month}/reopen`),
+  myPayslips: () => call<{ payslips: MyPayslip[] }>("GET", "/payroll/my-payslips").then((r) => r.payslips),
   departments: () => call<Department[]>("GET", "/org/departments"),
 };

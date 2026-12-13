@@ -8,7 +8,9 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, String, UniqueConstraint
+from decimal import Decimal
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "intern")
@@ -86,6 +88,7 @@ class AttendanceSettings(Tenanted, Base):
     __table_args__ = (UniqueConstraint("tenant_id", name="uq_attendance_settings_tenant"),)
     weekly_off: Mapped[str] = mapped_column(String(20), default=DEFAULT_WEEKLY_OFF)
     timezone: Mapped[str] = mapped_column(String(60), default=DEFAULT_TIMEZONE)
+    company_name: Mapped[str] = mapped_column(String(120), default="")  # printed on payslips
 
 
 class AttendanceRecord(Tenanted, Base):
@@ -145,3 +148,54 @@ class Notification(Tenanted, Base):
     message: Mapped[str] = mapped_column(String(300))
     ref_id: Mapped[str] = mapped_column(String(36), default="")
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SalaryStructure(Tenanted, Base):
+    """A person's monthly base salary from a date. History is kept: a change adds a row. The salary in force on the last day of a month is the one used for
+    that whole month."""
+
+    __tablename__ = "salary_structures"
+    __table_args__ = (UniqueConstraint("tenant_id", "member_id", "effective_from", name="uq_salary_effective"),)
+    member_id: Mapped[str] = mapped_column(String(36))
+    effective_from: Mapped[date] = mapped_column(Date)
+    monthly_base: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    note: Mapped[str] = mapped_column(String(300), default="")
+    set_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class PayrollRun(Tenanted, Base):
+    """One month's payroll for a company. A draft can be recalculated; a final run is frozen (it can be reopened, which is recorded)."""
+
+    __tablename__ = "payroll_runs"
+    __table_args__ = (UniqueConstraint("tenant_id", "month", name="uq_payroll_month"),)
+    month: Mapped[str] = mapped_column(String(7))  # 2026-11
+    status: Mapped[str] = mapped_column(String(10), default="draft")
+    month_working_days: Mapped[int] = mapped_column(default=0)
+    company_name: Mapped[str] = mapped_column(String(120), default="")
+    calculated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finalised_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finalised_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class PayrollLine(Tenanted, Base):
+    """One person's pay for one run: the figures it was worked out from, and the result."""
+
+    __tablename__ = "payroll_lines"
+    __table_args__ = (UniqueConstraint("run_id", "member_id", name="uq_payroll_line"),)
+    run_id: Mapped[str] = mapped_column(String(36), ForeignKey("payroll_runs.id", ondelete="CASCADE"))
+    member_id: Mapped[str] = mapped_column(String(36))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    employee_code: Mapped[str] = mapped_column(String(30), default="")
+    designation: Mapped[str] = mapped_column(String(120), default="")
+    monthly_base: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    employed_working_days: Mapped[float] = mapped_column(Float)
+    present: Mapped[float] = mapped_column(Float, default=0)
+    half_day: Mapped[float] = mapped_column(Float, default=0)
+    absent: Mapped[float] = mapped_column(Float, default=0)
+    unmarked: Mapped[float] = mapped_column(Float, default=0)
+    leave_paid: Mapped[float] = mapped_column(Float, default=0)
+    leave_unpaid: Mapped[float] = mapped_column(Float, default=0)
+    unpaid_days: Mapped[float] = mapped_column(Float, default=0)
+    earned: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    loss_of_pay: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    net_pay: Mapped[Decimal] = mapped_column(Numeric(12, 2))

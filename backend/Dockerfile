@@ -8,6 +8,7 @@ RUN pip install -r requirements.txt
 
 COPY app ./app
 COPY aadi_org ./aadi_org
+COPY aadi_platform ./aadi_platform
 COPY alembic ./alembic
 COPY alembic.ini .
 

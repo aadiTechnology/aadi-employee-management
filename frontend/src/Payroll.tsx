@@ -1,30 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, ButtonRow, Caption, ConfirmDialog, DataTable, FormGrid, Section, Select, StatusChip, TextField } from "@aadi/web-ui";
 import { api, ApiError, MyPayslip, Me, PayRun, SalaryPerson } from "./api";
 
 const money = (x: number) => x.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pdfUrl = (month: string, memberId: string) => `/api/payroll/runs/${month}/payslips/${memberId}.pdf`;
-
-function Err({ message }: { message: string }) {
-  return message ? <div className="err" role="alert">{message}</div> : null;
-}
+const Err = ({ message }: { message: string }) => (message ? <Alert severity="error">{message}</Alert> : null);
+const PdfLink = ({ href }: { href: string }) => <Button variant="text" href={href} target="_blank" rel="noreferrer">Payslip PDF</Button>;
 
 function MyPayslips({ me }: { me: Me }) {
   const [rows, setRows] = useState<MyPayslip[]>([]);
   useEffect(() => { api.myPayslips().then(setRows).catch(() => undefined); }, []);
   return (
-    <div className="card" id="my-payslips">
-      <h3>My payslips</h3>
-      <table>
-        <thead><tr><th>Month</th><th>Payable days</th><th>Net pay (INR)</th><th /></tr></thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.month}><td>{r.month}</td><td>{r.payable_days}</td><td>{money(r.net_pay)}</td>
-              <td><a href={pdfUrl(r.month, me.member_id)} target="_blank" rel="noreferrer">Payslip PDF</a></td></tr>
-          ))}
-          {rows.length === 0 && <tr><td colSpan={4} className="muted">No payslips yet.</td></tr>}
-        </tbody>
-      </table>
-    </div>
+    <Section title="My payslips" id="my-payslips">
+      <DataTable label="My payslips" rows={rows} getRowId={(r) => r.month} emptyMessage="No payslips yet." pageSize={50}
+        columns={[
+          { key: "month", header: "Month" }, { key: "payable_days", header: "Payable days" }, { key: "net", header: "Net pay (INR)", render: (r) => money(r.net_pay) },
+          { key: "pdf", header: "", render: (r) => <PdfLink href={pdfUrl(r.month, me.member_id)} /> },
+        ]} />
+    </Section>
   );
 }
 
@@ -34,14 +27,11 @@ function CompanyName() {
   const [err, setErr] = useState("");
   useEffect(() => { api.payrollSettings().then((s) => setName(s.company_name)).catch(() => undefined); }, []);
   return (
-    <div className="card">
-      <h3>Company name on payslips</h3>
-      <div className="row">
-        <label>Name<input value={name} onChange={(e) => { setName(e.target.value); setMsg(""); }} /></label>
-        <button className="primary" onClick={async () => { setErr(""); try { await api.setPayrollSettings(name); setMsg("Saved."); } catch (e) { setErr((e as ApiError).message); } }}>Save</button>
-      </div>
-      {msg && <p className="muted" role="status">{msg}</p>}<Err message={err} />
-    </div>
+    <Section title="Company name on payslips">
+      <FormGrid><TextField label="Name" value={name} onChange={(v) => { setName(v); setMsg(""); }} /></FormGrid>
+      <Button onClick={async () => { setErr(""); try { await api.setPayrollSettings(name); setMsg("Saved."); } catch (e) { setErr((e as ApiError).message); } }}>Save</Button>
+      {msg && <Alert severity="success">{msg}</Alert>}<Err message={err} />
+    </Section>
   );
 }
 
@@ -59,27 +49,21 @@ function Salaries() {
     try { await api.setSalary(who, { effective_from: from, monthly_base: amount, note }); setAmount(""); setNote(""); await load(); } catch (e) { setErr((e as ApiError).message); }
   };
   return (
-    <div className="card" id="salaries">
-      <h3>Monthly base salaries</h3>
-      <div className="row">
-        <label>Person<select value={who} onChange={(e) => setWho(e.target.value)}><option value="">Choose</option>{people.map((p) => <option key={p.member_id} value={p.member_id}>{p.name}</option>)}</select></label>
-        <label>Monthly base (INR)<input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label>Note<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <button className="primary" disabled={!who || !Number(amount) || !from} onClick={save}>Save salary</button>
-      </div>
+    <Section title="Monthly base salaries" id="salaries">
+      <FormGrid>
+        <Select label="Person" value={who} emptyLabel="Choose" onChange={setWho} options={people.map((p) => ({ value: p.member_id, label: p.name }))} />
+        <TextField label="Monthly base (INR)" type="number" min={0} step={0.01} value={amount} onChange={setAmount} />
+        <TextField label="From" type="date" value={from} onChange={setFrom} />
+        <TextField label="Note" value={note} onChange={setNote} />
+      </FormGrid>
+      <Button disabled={!who || !Number(amount) || !from} onClick={save}>Save salary</Button>
       <Err message={err} />
-      <table style={{ marginTop: 12 }}>
-        <thead><tr><th>Person</th><th>Monthly base (INR)</th><th>Since</th></tr></thead>
-        <tbody>
-          {people.map((p) => (
-            <tr key={p.member_id} className="pick" onClick={() => setWho(p.member_id)}>
-              <td>{p.name}</td><td>{p.current ? money(p.current.monthly_base) : <span className="muted">Not set</span>}</td><td>{p.current?.effective_from ?? ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+      <DataTable label="Salaries" rows={people} getRowId={(p) => p.member_id} onRowClick={(p) => setWho(p.member_id)} pageSize={50}
+        columns={[
+          { key: "name", header: "Person" }, { key: "base", header: "Monthly base (INR)", render: (p) => (p.current ? money(p.current.monthly_base) : <Caption>Not set</Caption>) },
+          { key: "since", header: "Since", render: (p) => p.current?.effective_from ?? "" },
+        ]} />
+    </Section>
   );
 }
 
@@ -90,6 +74,8 @@ function Runs() {
   const [existing, setExisting] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<"reopen" | "anyway" | null>(null);
+  const [anywayMessage, setAnywayMessage] = useState("");
   const refreshList = useCallback(() => api.payrollRuns().then((r) => setExisting(r.map((x) => `${x.month} (${x.status})`))).catch(() => undefined), []);
   useEffect(() => { refreshList(); }, [refreshList]);
   useEffect(() => { setRun(null); api.getRun(month).then(setRun).catch(() => undefined); }, [month]);
@@ -97,49 +83,44 @@ function Runs() {
     setErr(""); setBusy(true);
     try { setRun(await fn()); await refreshList(); } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
-  const finalize = async () => {
+  const finalize = async (force: boolean) => {
     setErr(""); setBusy(true);
-    try { setRun(await api.finalizeRun(month, false)); await refreshList(); }
+    try { setRun(await api.finalizeRun(month, force)); await refreshList(); }
     catch (e) {
       const msg = (e as ApiError).message;
-      if ((e as ApiError).status === 409 && msg.includes("no attendance or leave") && window.confirm(`${msg}\n\nFinalise anyway?`)) {
-        try { setRun(await api.finalizeRun(month, true)); await refreshList(); } catch (e2) { setErr((e2 as ApiError).message); }
-      } else setErr(msg);
+      if (!force && (e as ApiError).status === 409 && msg.includes("no attendance or leave")) { setAnywayMessage(msg); setAsking("anyway"); } else setErr(msg);
     } finally { setBusy(false); }
   };
   return (
-    <div className="card" id="runs">
-      <h3>Monthly payroll</h3>
-      <div className="row">
-        <label>Month<input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>
-        <button className="primary" disabled={busy || run?.status === "final"} onClick={() => act(() => api.calculateRun(month))}>{run ? "Recalculate" : "Calculate"}</button>
-        {run?.status === "draft" && <button className="primary" disabled={busy} onClick={finalize}>Finalise month</button>}
-        {run?.status === "final" && <button className="link" disabled={busy} onClick={() => { if (window.confirm("Reopen this month? Payslips stay hidden from people until it is finalised again.")) act(() => api.reopenRun(month)); }}>Reopen</button>}
-        {existing.length > 0 && <span className="muted">Runs: {existing.join(", ")}</span>}
-      </div>
+    <Section title="Monthly payroll" id="runs">
+      <FormGrid min={200}><TextField label="Month" type="month" value={month} onChange={(v) => v && setMonth(v)} /></FormGrid>
+      <ButtonRow>
+        <Button loading={busy} disabled={run?.status === "final"} onClick={() => act(() => api.calculateRun(month))}>{run ? "Recalculate" : "Calculate"}</Button>
+        {run?.status === "draft" && <Button loading={busy} onClick={() => finalize(false)}>Finalise month</Button>}
+        {run?.status === "final" && <Button variant="secondary" disabled={busy} onClick={() => setAsking("reopen")}>Reopen</Button>}
+      </ButtonRow>
+      {existing.length > 0 && <p><Caption>Runs: {existing.join(", ")}</Caption></p>}
       <Err message={err} />
       {run && (
         <>
-          <p><span className={`chip ${run.status === "final" ? "approved" : "in_review"}`}>{run.status}</span> {run.month_working_days} working days in the month.
+          <p><StatusChip label={run.status} tone={run.status === "final" ? "success" : "warning"} /> {run.month_working_days} working days in the month.
             {run.status === "final" && run.finalised_at ? ` Finalised ${new Date(run.finalised_at).toLocaleDateString()} by ${run.finalised_by}.` : ""}</p>
-          {run.missing_salary && run.missing_salary.length > 0 && <p className="err">No salary set, so not in this run: {run.missing_salary.join(", ")}.</p>}
-          {(run.people_with_unmarked_days ?? 0) > 0 && <p className="err">{run.people_with_unmarked_days} person(s) have days with no attendance or leave. Those days are unpaid.</p>}
-          <table id="run-lines">
-            <thead><tr><th>ID</th><th>Name</th><th>Base</th><th>Working days</th><th>Unpaid days</th><th>Not marked</th><th>Net pay (INR)</th><th /></tr></thead>
-            <tbody>
-              {run.lines.map((l) => (
-                <tr key={l.member_id}>
-                  <td>{l.employee_code}</td><td>{l.name}</td><td>{money(l.monthly_base)}</td><td>{l.employed_working_days}</td><td>{l.unpaid_days}</td><td>{l.unmarked}</td>
-                  <td><b>{money(l.net_pay)}</b></td><td><a href={pdfUrl(run.month, l.member_id)} target="_blank" rel="noreferrer">Payslip PDF</a></td>
-                </tr>
-              ))}
-              {run.lines.length === 0 && <tr><td colSpan={8} className="muted">Nobody to pay: set salaries first.</td></tr>}
-            </tbody>
-            {run.total_net_pay !== undefined && run.lines.length > 0 && <tfoot><tr><td colSpan={6}><b>Total</b></td><td><b>{money(run.total_net_pay)}</b></td><td /></tr></tfoot>}
-          </table>
+          {run.missing_salary && run.missing_salary.length > 0 && <Alert severity="warning">No salary set, so not in this run: {run.missing_salary.join(", ")}.</Alert>}
+          {(run.people_with_unmarked_days ?? 0) > 0 && <Alert severity="warning">{run.people_with_unmarked_days} person(s) have days with no attendance or leave. Those days are unpaid.</Alert>}
+          <DataTable label="Payroll lines" rows={run.lines} getRowId={(l) => l.member_id} emptyMessage="Nobody to pay: set salaries first." pageSize={100}
+            footer={run.total_net_pay !== undefined && run.lines.length > 0 ? { name: "Total", net: <b>{money(run.total_net_pay)}</b> } : undefined}
+            columns={[
+              { key: "employee_code", header: "ID" }, { key: "name", header: "Name" }, { key: "base", header: "Base", render: (l) => money(l.monthly_base) },
+              { key: "days", header: "Working days", render: (l) => l.employed_working_days }, { key: "unpaid", header: "Unpaid days", render: (l) => l.unpaid_days }, { key: "unmarked", header: "Not marked" },
+              { key: "net", header: "Net pay (INR)", render: (l) => <b>{money(l.net_pay)}</b> }, { key: "pdf", header: "", render: (l) => <PdfLink href={pdfUrl(run.month, l.member_id)} /> },
+            ]} />
         </>
       )}
-    </div>
+      <ConfirmDialog open={asking === "reopen"} title="Reopen this month?" message="Payslips stay hidden from people until it is finalised again." confirmLabel="Reopen"
+        onCancel={() => setAsking(null)} onConfirm={() => { setAsking(null); act(() => api.reopenRun(month)); }} />
+      <ConfirmDialog open={asking === "anyway"} danger title="Finalise anyway?" message={anywayMessage} confirmLabel="Finalise anyway"
+        onCancel={() => setAsking(null)} onConfirm={() => { setAsking(null); finalize(true); }} />
+    </Section>
   );
 }
 

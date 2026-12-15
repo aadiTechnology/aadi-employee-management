@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, ButtonRow, ConfirmDialog, DataTable, FormGrid, Section, TextField } from "@aadi/web-ui";
 import { api, ApiError, Holiday, Me } from "./api";
 
 export default function HolidaysPage({ me }: { me: Me }) {
@@ -7,6 +8,7 @@ export default function HolidaysPage({ me }: { me: Me }) {
   const [date, setDate] = useState("");
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Holiday | null>(null);
   const [err, setErr] = useState("");
   const canManage = me.caps.includes("holidays.manage");
   const load = useCallback(() => api.holidays(year).then(setRows).catch((e) => setErr((e as ApiError).message)), [year]);
@@ -15,36 +17,30 @@ export default function HolidaysPage({ me }: { me: Me }) {
   const startEdit = (h: Holiday) => { setEditing(h.id); setDate(h.date); setName(h.name); };
   const reset = () => { setEditing(null); setDate(""); setName(""); };
   return (
-    <div className="card">
-      <h3>Holidays</h3>
-      <div className="row">
-        <label>Year<input type="number" min={2000} max={2100} value={year} onChange={(e) => setYear(Number(e.target.value) || year)} /></label>
-      </div>
+    <Section title="Holidays">
+      <FormGrid min={160}><TextField label="Year" type="number" min={2000} max={2100} value={String(year)} onChange={(v) => setYear(Number(v) || year)} /></FormGrid>
       {canManage && (
-        <div className="row" style={{ marginTop: 12 }}>
-          <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-          <label>Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Independence Day" /></label>
-          <button className="primary" disabled={!date || !name.trim()}
-            onClick={() => run(async () => { if (editing) await api.updateHoliday(editing, { date, name }); else await api.addHoliday(date, name); reset(); })}>
-            {editing ? "Save holiday" : "Add holiday"}
-          </button>
-          {editing && <button className="link" onClick={reset}>Cancel</button>}
-        </div>
+        <>
+          <FormGrid>
+            <TextField label="Date" type="date" value={date} onChange={setDate} />
+            <TextField label="Name" value={name} placeholder="Independence Day" onChange={setName} />
+          </FormGrid>
+          <ButtonRow>
+            <Button disabled={!date || !name.trim()} onClick={() => run(async () => { if (editing) await api.updateHoliday(editing, { date, name }); else await api.addHoliday(date, name); reset(); })}>
+              {editing ? "Save holiday" : "Add holiday"}
+            </Button>
+            {editing && <Button variant="text" onClick={reset}>Cancel</Button>}
+          </ButtonRow>
+        </>
       )}
-      {err && <div className="err" role="alert">{err}</div>}
-      <table style={{ marginTop: 12 }}>
-        <thead><tr><th>Date</th><th>Day</th><th>Holiday</th>{canManage && <th />}</tr></thead>
-        <tbody>
-          {rows.map((h) => (
-            <tr key={h.id}>
-              <td>{h.date}</td><td>{h.weekday}</td><td>{h.name}</td>
-              {canManage && <td><button className="link" onClick={() => startEdit(h)}>Edit</button>{" "}
-                <button className="link" onClick={() => { if (window.confirm(`Remove ${h.name}?`)) run(() => api.deleteHoliday(h.id)); }}>Remove</button></td>}
-            </tr>
-          ))}
-          {rows.length === 0 && <tr><td colSpan={4} className="muted">No holidays for {year}.</td></tr>}
-        </tbody>
-      </table>
-    </div>
+      {err && <Alert severity="error">{err}</Alert>}
+      <DataTable label="Holidays" rows={rows} getRowId={(h) => h.id} emptyMessage={`No holidays for ${year}.`} pageSize={50}
+        columns={[
+          { key: "date", header: "Date" }, { key: "weekday", header: "Day" }, { key: "name", header: "Holiday" },
+          ...(canManage ? [{ key: "actions", header: "", render: (h: Holiday) => <><Button variant="text" onClick={() => startEdit(h)}>Edit</Button><Button variant="text" onClick={() => setRemoving(h)}>Remove</Button></> }] : []),
+        ]} />
+      <ConfirmDialog open={!!removing} danger title="Remove holiday" message={`Remove ${removing?.name ?? ""}?`} confirmLabel="Remove"
+        onCancel={() => setRemoving(null)} onConfirm={() => { const h = removing; setRemoving(null); if (h) run(() => api.deleteHoliday(h.id)); }} />
+    </Section>
   );
 }

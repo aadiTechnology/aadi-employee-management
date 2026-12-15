@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Alert as MuiAlert, AppBar, Box, Button as MuiButton, Card, CardActionArea, CardContent, CircularProgress, Container, Dialog, DialogActions, DialogContent,
+  Alert as MuiAlert, AppBar, Badge, Box, Button as MuiButton, Card, CardActionArea, CardContent, Checkbox as MuiCheckbox, Chip, CircularProgress, Container, Divider, FormControlLabel, Popover, TableFooter, Dialog, DialogActions, DialogContent,
   DialogContentText, DialogTitle, Drawer, IconButton, List, ListItemButton, ListItemText, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell,
   TableContainer, TableHead, TablePagination, TableRow, Tabs, TextField as MuiTextField, Toolbar, Typography, useMediaQuery, useTheme,
   type ButtonProps as MuiButtonProps,
@@ -12,6 +12,8 @@ export interface ButtonProps extends Omit<MuiButtonProps, "color" | "variant"> {
   variant?: "primary" | "secondary" | "text" | "danger";
   /** Shows a spinner and blocks clicks while work is in progress. */
   loading?: boolean;
+  /** Makes the button a link (for example a download); `target` and `rel` apply to it. */
+  href?: string; target?: string; rel?: string;
 }
 /** Size and shape come from the tenant's configuration (components.Button). */
 export function Button({ variant = "primary", loading = false, disabled, children, ...rest }: ButtonProps) {
@@ -26,13 +28,15 @@ export function Button({ variant = "primary", loading = false, disabled, childre
 
 // ---- Form fields -----------------------------------------------------------------------------------------------------------------
 export interface TextFieldProps {
-  label: string; value: string; onChange: (value: string) => void; type?: "text" | "email" | "password" | "number" | "date" | "tel" | "search";
+  label: string; value: string; onChange: (value: string) => void; type?: "text" | "email" | "password" | "number" | "date" | "month" | "time" | "tel" | "search";
   required?: boolean; disabled?: boolean; error?: string; helperText?: string; placeholder?: string; multiline?: boolean; name?: string;
+  /** For number, date and month fields. */
+  min?: number | string; max?: number | string; step?: number | string;
 }
-export function TextField({ label, value, onChange, type = "text", required, disabled, error, helperText, placeholder, multiline, name }: TextFieldProps) {
+export function TextField({ label, value, onChange, type = "text", required, disabled, error, helperText, placeholder, multiline, name, min, max, step }: TextFieldProps) {
   return (
     <MuiTextField label={label} value={value} onChange={(e) => onChange(e.target.value)} type={type} required={required} disabled={disabled} name={name}
-      error={!!error} helperText={error || helperText} placeholder={placeholder} multiline={multiline} fullWidth size="small" slotProps={{ inputLabel: { shrink: type === "date" ? true : undefined } }} />
+      error={!!error} helperText={error || helperText} placeholder={placeholder} multiline={multiline} fullWidth size="small" slotProps={{ inputLabel: { shrink: ["date", "month", "time"].includes(type) ? true : undefined }, htmlInput: { min, max, step } }} />
   );
 }
 
@@ -53,9 +57,11 @@ export function Select({ label, value, onChange, options, required, disabled, er
 export interface Column<T> { key: string; header: string; render?: (row: T) => ReactNode; align?: "left" | "right" | "center" }
 
 /** Density and page size come from the configuration (components.DataTable) unless the screen overrides them. Shows the empty and loading states itself. */
-export function DataTable<T>({ columns, rows, getRowId, label, onRowClick, loading, emptyMessage = "Nothing to show yet.", pageSize, density }: {
+export function DataTable<T>({ columns, rows, getRowId, label, onRowClick, loading, emptyMessage = "Nothing to show yet.", pageSize, density, footer }: {
   columns: Column<T>[]; rows: T[]; getRowId: (row: T) => string; label: string; onRowClick?: (row: T) => void; loading?: boolean; emptyMessage?: string;
   pageSize?: number; density?: "compact" | "comfortable" | "spacious";
+  /** A summary line (for example totals): cell content by column key. */
+  footer?: Record<string, ReactNode>;
 }) {
   const cfg = useAadiConfig().components?.DataTable;
   const size = pageSize ?? cfg?.pageSize ?? 25;
@@ -94,6 +100,15 @@ export function DataTable<T>({ columns, rows, getRowId, label, onRowClick, loadi
             );
           })}
         </Stack>
+        {footer && (
+          <Card variant="outlined" sx={{ mt: 1 }}><CardContent sx={{ py: pad + 0.5 }}>
+            {columns.filter((c) => footer[c.key] !== undefined).map((c) => (
+              <Box key={c.key} sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
+                <Typography variant="body2" color="text.secondary">{c.header}</Typography><Typography variant="body2" component="div" sx={{ fontWeight: 600 }}>{footer[c.key]}</Typography>
+              </Box>
+            ))}
+          </CardContent></Card>
+        )}
         {paging}
       </Box>
     );
@@ -110,6 +125,9 @@ export function DataTable<T>({ columns, rows, getRowId, label, onRowClick, loadi
               </TableRow>
             ))}
           </TableBody>
+          {footer && (
+            <TableFooter><TableRow>{columns.map((c) => <TableCell key={c.key} align={c.align} sx={{ fontWeight: 700, py: pad }}>{footer[c.key] ?? ""}</TableCell>)}</TableRow></TableFooter>
+          )}
         </Table>
       </TableContainer>
       {paging}
@@ -233,5 +251,108 @@ export function AppShell({ nav, current, onNavigate, userLabel, headerActions, c
         </Drawer>
       )}
     </Box>
+  );
+}
+
+
+// ---- Additional components used by Employee Management ---------------------------------------------------------------------------
+/** A titled block of content (the "card" of a screen). Use one per task: a form, a table, a summary. */
+export function Section({ title, actions, children, id }: { title?: string; actions?: ReactNode; children: ReactNode; id?: string }) {
+  return (
+    <Card variant="outlined" id={id} component="section" aria-label={title} sx={{ mb: 2 }}>
+      <CardContent>
+        {(title || actions) && (
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap spacing={1} sx={{ mb: 1.5 }}>
+            {title && <Typography variant="h6" component="h2">{title}</Typography>}
+            {actions}
+          </Stack>
+        )}
+        {children}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Responsive form layout: as many columns as fit (each at least `min` px wide), one column on a phone. */
+export function FormGrid({ children, min = 220 }: { children: ReactNode; min?: number }) {
+  return <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))`, my: 2 }}>{children}</Box>;
+}
+
+/** A row of buttons that wraps on small screens. */
+export function ButtonRow({ children }: { children: ReactNode }) {
+  return <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>{children}</Stack>;
+}
+
+/** Short secondary text. */
+export function Caption({ children }: { children: ReactNode }) {
+  return <Typography variant="body2" color="text.secondary" component="span">{children}</Typography>;
+}
+
+/** A status label: tone gives the meaning (success, warning, error, neutral), never colour alone: the text always says it. */
+export function StatusChip({ label, tone = "neutral" }: { label: string; tone?: "success" | "warning" | "error" | "neutral" }) {
+  const color = tone === "success" ? "success" : tone === "warning" ? "warning" : tone === "error" ? "error" : "default";
+  return <Chip size="small" label={label} color={color} variant="outlined" />;
+}
+
+export function Checkbox({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
+  return <FormControlLabel disabled={disabled} label={label} control={<MuiCheckbox checked={checked} onChange={(e) => onChange(e.target.checked)} />} />;
+}
+
+/** Tabs that scroll sideways on a phone instead of overflowing. */
+export function TabBar({ tabs, value, onChange, label }: { tabs: { key: string; label: string }[]; value: string; onChange: (key: string) => void; label: string }) {
+  return (
+    <Tabs value={tabs.some((t) => t.key === value) ? value : false} onChange={(_, v) => onChange(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile aria-label={label} sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}>
+      {tabs.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
+    </Tabs>
+  );
+}
+
+/** Asks for one line of text (replaces the browser's prompt box). `onSubmit` receives the trimmed text; an empty answer keeps the dialog open. */
+export function PromptDialog({ open, title, label, initialValue = "", submitLabel = "Save", cancelLabel = "Cancel", multiline, onSubmit, onCancel }: {
+  open: boolean; title: string; label: string; initialValue?: string; submitLabel?: string; cancelLabel?: string; multiline?: boolean; onSubmit: (value: string) => void; onCancel: () => void;
+}) {
+  const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
+  const [value, setValue] = useState(initialValue);
+  useEffect(() => { if (open) setValue(initialValue); }, [open, initialValue]);
+  return (
+    <Dialog open={open} onClose={onCancel} aria-labelledby="aadi-prompt-title" fullScreen={phone} fullWidth maxWidth="xs">
+      <DialogTitle id="aadi-prompt-title">{title}</DialogTitle>
+      <DialogContent sx={{ pt: "8px !important" }}><TextField label={label} value={value} onChange={setValue} multiline={multiline} /></DialogContent>
+      <DialogActions>
+        <Button variant="text" onClick={onCancel}>{cancelLabel}</Button>
+        <Button disabled={!value.trim()} onClick={() => onSubmit(value.trim())}>{submitLabel}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export interface NoticeItem { id: string; message: string; time: string; read: boolean }
+/** A notices button with an unread count and a list that opens beneath it (a full-width sheet on phones). */
+export function NoticeMenu({ items, unread, onOpenItem, onMarkAllRead, onOpen, label = "Notices" }: {
+  items: NoticeItem[]; unread: number; onOpenItem: (item: NoticeItem) => void; onMarkAllRead?: () => void; onOpen?: () => void; label?: string;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <Button variant="secondary" aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(e) => { setAnchor(e.currentTarget); onOpen?.(); }}>
+        <Badge badgeContent={unread} color="error" max={99} sx={{ "& .MuiBadge-badge": { right: -14 } }}>{label}</Badge>
+      </Button>
+      <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { role: "dialog", "aria-label": label, sx: { width: "min(360px, 94vw)", maxHeight: "70vh" } } }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 2, pt: 1.5 }}>
+          <Typography variant="subtitle1" component="h2">{label}</Typography>
+          {unread > 0 && onMarkAllRead && <Button variant="text" onClick={onMarkAllRead}>Mark all read</Button>}
+        </Stack>
+        <Divider />
+        {items.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>Nothing yet.</Typography>}
+        <List disablePadding>
+          {items.map((n) => (
+            <ListItemButton key={n.id} onClick={() => { setAnchor(null); onOpenItem(n); }}>
+              <ListItemText primary={n.message} secondary={n.time} primaryTypographyProps={{ fontWeight: n.read ? 400 : 700 }} />
+            </ListItemButton>
+          ))}
+        </List>
+      </Popover>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { resolve, type UiConfig } from "@aadi/theme-engine";
-import { AadiProvider, Alert, AppShell, Button, DataTable, PageHeader, Select, TextField } from "@aadi/web-ui";
+import { AadiProvider, Alert, AppShell, Button, DataTable, FormGrid, PageHeader, Section, Select, StatusChip, TextField } from "@aadi/web-ui";
 import { api, ApiError, Designation, Department, EMPLOYMENT_TYPES, Employee, Me } from "./api";
 import OrgAdmin from "./aadi-org/OrgAdmin";
 import AttendancePage from "./Attendance";
@@ -45,8 +45,7 @@ function EmployeeForm({ designations, departments, onSaved, onCancel, employee }
   const typeOptions = EMPLOYMENT_TYPES.map((t) => ({ value: t.value, label: t.label }));
   const grid = { display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", marginTop: 16 } as const;
   return (
-    <section className="legacy card" aria-label={employee ? "Edit employee" : "Add an employee"}>
-      <h3>{employee ? `Edit ${employee.name || employee.email}` : "Add an employee"}</h3>
+    <Section title={employee ? `Edit ${employee.name || employee.email}` : "Add an employee"}>
       <div style={grid}>
         <TextField label="Email" type="email" value={f.email} disabled={!!employee} onChange={(v) => set("email", v)} />
         <TextField label="Name" value={f.name} onChange={(v) => set("name", v)} />
@@ -62,7 +61,7 @@ function EmployeeForm({ designations, departments, onSaved, onCancel, employee }
         <Button loading={busy} disabled={!employee && !f.email.includes("@")} onClick={save}>{employee ? "Save" : "Add employee"}</Button>
         <Button variant="text" onClick={onCancel}>Cancel</Button>
       </div>
-    </section>
+    </Section>
   );
 }
 
@@ -121,23 +120,20 @@ function DesignationsPage({ me }: { me: Me }) {
   useEffect(() => { load(); }, [load]);
   const run = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); await load(); } catch (e) { setErr((e as ApiError).message); } };
   return (
-    <div className="card">
-      <h3>Designations</h3>
+    <Section title="Designations">
       {canManage && (
-        <div className="row">
-          <label>New designation<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Engineer" /></label>
-          <button className="primary" disabled={!name.trim()} onClick={() => run(async () => { await api.addDesignation(name); setName(""); })}>Add</button>
-        </div>
+        <>
+          <FormGrid><TextField label="New designation" value={name} placeholder="Software Engineer" onChange={setName} /></FormGrid>
+          <Button disabled={!name.trim()} onClick={() => run(async () => { await api.addDesignation(name); setName(""); })}>Add</Button>
+        </>
       )}
       <Errors message={err} />
-      <ul>
-        {rows.map((d) => (
-          <li key={d.id}>{d.name} {!d.active && <span className="chip">inactive</span>}{" "}
-            {canManage && <button className="link" onClick={() => run(() => api.updateDesignation(d.id, { active: !d.active }))}>{d.active ? "deactivate" : "activate"}</button>}</li>
-        ))}
-        {rows.length === 0 && <li className="muted">No designations yet.</li>}
-      </ul>
-    </div>
+      <DataTable label="Designations" rows={rows} getRowId={(d) => d.id} emptyMessage="No designations yet." pageSize={50}
+        columns={[
+          { key: "name", header: "Designation", render: (d) => <>{d.name} {!d.active && <StatusChip label="inactive" />}</> },
+          ...(canManage ? [{ key: "act", header: "", render: (d: Designation) => <Button variant="text" onClick={() => run(() => api.updateDesignation(d.id, { active: !d.active }))}>{d.active ? "Deactivate" : "Activate"}</Button> }] : []),
+        ]} />
+    </Section>
   );
 }
 
@@ -179,21 +175,20 @@ export default function App() {
   return (
     <AadiProvider config={config}>
       <AppShell nav={visible.map((p) => ({ key: p.id, label: p.label }))} current={page} onNavigate={(k) => setPage(k as Page)} userLabel={me.name || me.email}
-        headerActions={<span className="legacy" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        headerActions={<>
           <Notices onOpen={() => me.caps.some((c) => c.startsWith("leave.view")) && setPage("leave")} />
-          {me.hub_url && <a className="btn" href={me.hub_url}>Switch product</a>}
-          <a className="btn" href="/auth/logout">Sign out</a>
-        </span>}>
+          {me.hub_url && <Button variant="text" href={me.hub_url}>Switch product</Button>}
+          <Button variant="text" href="/auth/logout">Sign out</Button>
+        </>}>
         <div id="main">
           {page === "employees" && <EmployeesPage me={me} />}
-          <div className="legacy">
-            {page === "attendance" && <AttendancePage me={me} />}
-            {page === "leave" && <LeavePage me={me} />}
-            {page === "payroll" && <PayrollPage me={me} />}
-            {page === "holidays" && <HolidaysPage me={me} />}
-            {page === "designations" && <DesignationsPage me={me} />}
-            {page === "people" && <OrgAdmin base="/api" title="People and roles" />}
-          </div>
+          {page === "attendance" && <AttendancePage me={me} />}
+          {page === "leave" && <LeavePage me={me} />}
+          {page === "payroll" && <PayrollPage me={me} />}
+          {page === "holidays" && <HolidaysPage me={me} />}
+          {page === "designations" && <DesignationsPage me={me} />}
+          {/* People and roles comes from the shared organization kit (aadi-org-kit), which has its own markup and styles. */}
+          {page === "people" && <div className="legacy"><OrgAdmin base="/api" title="People and roles" /></div>}
           {page === "appearance" && canStyle && <AppearancePage current={tenantUi} onSaved={setTenantUi} />}
         </div>
       </AppShell>

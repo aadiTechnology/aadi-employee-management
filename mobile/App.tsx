@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, SafeAreaView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, SafeAreaView, View } from "react-native";
 import * as Notifications from "expo-notifications";
 import { api, ApiError, clearToken, loadToken, Me, whenExpired } from "./src/api";
 import { signIn } from "./src/auth";
@@ -8,7 +8,7 @@ import { registerForPush, unregisterPush } from "./src/push";
 import { Home, Leave, Notices, Payslips } from "./src/screens";
 import { AadiMobileProvider } from "@aadi/mobile-ui";
 import { resolve, type UiConfig } from "@aadi/theme-engine";
-import { Button, ErrorText, Muted, useColors } from "./src/ui";
+import { Button, ErrorText, Muted, Text, useColors } from "./src/ui";
 
 type Tab = "home" | "leave" | "payslips" | "notices";
 

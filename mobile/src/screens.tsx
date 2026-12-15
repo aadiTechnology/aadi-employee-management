@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, FlatList, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { FlatList, RefreshControl, ScrollView, View } from "react-native";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { API_BASE } from "./config";
 import { api, ApiError, authHeader, Balance, LeaveRequest, LeaveType, Me, MyPayslip, Notice, Today } from "./api";
-import { Button, Card, ErrorText, hhmm, inr, Muted, Row, useColors, useContentStyle } from "./ui";
+import { Button, Card, ConfirmDialog, ErrorText, hhmm, inr, Muted, Row, Select, Text, TextInput, useColors, useContentStyle } from "./ui";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 
@@ -52,8 +52,6 @@ export function Home({ me }: { me: Me }) {
 function statusColor(c: ReturnType<typeof useColors>, s: string) { return s === "approved" ? c.ok : s === "pending" ? c.warn : c.danger; }
 
 function AskLeave({ types, onDone }: { types: LeaveType[]; onDone: () => void }) {
-  const colors = useColors();
-  const input = { minHeight: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 8, padding: 10, marginBottom: 8, backgroundColor: colors.surface, color: colors.ink, fontSize: 16 } as const;
   const today = new Date().toISOString().slice(0, 10);
   const [typeId, setTypeId] = useState(types[0]?.id ?? "");
   const [from, setFrom] = useState(today);
@@ -68,15 +66,12 @@ function AskLeave({ types, onDone }: { types: LeaveType[]; onDone: () => void })
   };
   return (
     <Card title="Ask for leave">
-      <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
-        {types.map((t) => <Button key={t.id} label={t.name} kind={typeId === t.id ? "primary" : "ghost"} onPress={() => setTypeId(t.id)} />)}
-      </View>
-      <Muted>From (YYYY-MM-DD)</Muted>
-      <TextInput value={from} onChangeText={setFrom} autoCapitalize="none" style={input} accessibilityLabel="From date" />
-      {!half && <><Muted>To (YYYY-MM-DD)</Muted><TextInput value={to} onChangeText={setTo} autoCapitalize="none" style={input} accessibilityLabel="To date" /></>}
+      <Select label="Type" value={typeId} options={types.map((t) => ({ value: t.id, label: t.name }))} onChange={setTypeId} />
+      <TextInput label="From (YYYY-MM-DD)" value={from} onChangeText={setFrom} />
+      {!half && <TextInput label="To (YYYY-MM-DD)" value={to} onChangeText={setTo} />}
       <Button label={half ? "Half day: on" : "Half day: off"} kind="ghost" onPress={() => setHalf(!half)} />
-      <Muted>Reason (optional)</Muted>
-      <TextInput value={reason} onChangeText={setReason} maxLength={500} style={input} accessibilityLabel="Reason" />
+      <View style={{ height: 12 }} />
+      <TextInput label="Reason (optional)" value={reason} onChangeText={setReason} />
       <ErrorText message={err} />
       <Button label="Send request" busy={busy} disabled={!typeId} onPress={send} />
     </Card>
@@ -97,7 +92,8 @@ export function Leave({ me }: { me: Me }) {
   }, { types: [] as LeaveType[], balances: [] as Balance[], mine: [] as LeaveRequest[], toApprove: [] as LeaveRequest[] });
   const [err, setErr] = useState("");
   const act = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); await reload(); } catch (e) { setErr(msg(e)); } };
-  const confirm = (title: string, ok: () => void) => Alert.alert(title, undefined, [{ text: "No" }, { text: "Yes", onPress: ok }]);
+  const [asking, setAsking] = useState<{ title: string; ok: () => void } | null>(null);
+  const confirm = (title: string, ok: () => void) => setAsking({ title, ok });
   return (
     <ScrollView contentContainerStyle={content} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
       <ErrorText message={err || error} />
@@ -129,6 +125,8 @@ export function Leave({ me }: { me: Me }) {
           </View>
         ))}
       </Card>
+      <ConfirmDialog visible={!!asking} title={asking?.title ?? ""} message="This cannot be undone." confirmLabel="Yes" cancelLabel="No" danger
+        onCancel={() => setAsking(null)} onConfirm={() => { const a = asking; setAsking(null); a?.ok(); }} />
     </ScrollView>
   );
 }

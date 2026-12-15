@@ -1,9 +1,9 @@
 // Employee Management's small helpers on top of the Aadi mobile UI kit (src/aadi-ui, vendored). Components and the look come from the kit and the company's configuration.
 import type { ReactNode } from "react";
-import { useWindowDimensions } from "react-native";
+import { Text as RnText, useWindowDimensions, type TextProps } from "react-native";
 import { Alert, Caption, layoutFor, PrimaryButton, SecondaryButton, useAadiMobile } from "@aadi/mobile-ui";
 
-export { Card, Row } from "@aadi/mobile-ui";
+export { Card, ConfirmDialog, Row, Select, TextInput } from "@aadi/mobile-ui";
 
 /** The theme's colours, so screens never hard-code a brand colour. */
 export const useColors = () => useAadiMobile().theme.colors;
@@ -24,3 +24,9 @@ export const ErrorText = ({ message }: { message: string }) => <Alert message={m
 export const Muted = ({ children }: { children: ReactNode }) => <Caption>{children}</Caption>;
 export const inr = (x: number) => x.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const hhmm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+
+/** Body text in the theme's ink colour (so it stays readable in dark mode). Pass a style to override. */
+export function Text({ style, ...rest }: TextProps) {
+  const c = useColors();
+  return <RnText {...rest} style={[{ color: c.ink }, style]} />;
+}

@@ -210,3 +210,13 @@ class PushDevice(Tenanted, Base):
     token: Mapped[str] = mapped_column(String(200))
     platform: Mapped[str] = mapped_column(String(10), default="")
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TenantUiConfig(Base):
+    """A company's look and feel (the "tenant" layer of the Aadi UI configuration). One row per company; validated against ui_schema.json before it is stored."""
+
+    __tablename__ = "tenant_ui_config"
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[str] = mapped_column(String(200), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

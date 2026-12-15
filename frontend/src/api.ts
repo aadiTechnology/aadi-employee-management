@@ -67,7 +67,12 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+export interface UiConfigResponse { config: import("@aadi/theme-engine").UiConfig; schema_version: number; can_edit: boolean }
+
 export const api = {
+  uiConfig: () => call<UiConfigResponse>("GET", "/ui-config"),
+  saveUiConfig: (config: unknown) => call<UiConfigResponse>("PUT", "/ui-config", { config }),
+  resetUiConfig: () => call<void>("DELETE", "/ui-config"),
   me: () => call<Me>("GET", "/me"),
   employees: (q = "") => call<{ employees: Employee[] }>("GET", `/employees${q ? `?q=${encodeURIComponent(q)}` : ""}`).then((r) => r.employees),
   addEmployee: (b: Record<string, unknown>) => call<Employee>("POST", "/employees", b),

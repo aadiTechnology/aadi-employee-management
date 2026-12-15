@@ -59,6 +59,7 @@ export interface Notice { id: string; kind: string; message: string; read: boole
 export interface MyPayslip { month: string; net_pay: number; payable_days: number }
 
 export const api = {
+  uiConfig: () => call<{ config: import("@aadi/theme-engine").UiConfig }>("GET", "/ui-config"),
   me: () => call<Me>("GET", "/me"),
   today: () => call<Today>("GET", "/attendance/today"),
   checkIn: () => call<DayRecord>("POST", "/attendance/check-in"),

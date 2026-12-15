@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { resolve, type UiConfig } from "@aadi/theme-engine";
+import { AadiProvider, Alert, AppShell, Button, DataTable, PageHeader, Select, TextField } from "@aadi/web-ui";
 import { api, ApiError, Designation, Department, EMPLOYMENT_TYPES, Employee, Me } from "./api";
 import OrgAdmin from "./aadi-org/OrgAdmin";
 import AttendancePage from "./Attendance";
@@ -6,11 +8,12 @@ import HolidaysPage from "./Holidays";
 import LeavePage from "./Leave";
 import PayrollPage from "./Payroll";
 import Notices from "./Notices";
+import AppearancePage from "./Appearance";
 
-type Page = "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people";
+type Page = "appearance" | "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people";
 
 function Errors({ message }: { message: string }) {
-  return message ? <div className="err" role="alert">{message}</div> : null;
+  return message ? <Alert severity="error">{message}</Alert> : null;
 }
 
 function EmployeeForm({ designations, departments, onSaved, onCancel, employee }: {
@@ -39,27 +42,27 @@ function EmployeeForm({ designations, departments, onSaved, onCancel, employee }
       }
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
+  const typeOptions = EMPLOYMENT_TYPES.map((t) => ({ value: t.value, label: t.label }));
+  const grid = { display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", marginTop: 16 } as const;
   return (
-    <div className="card">
+    <section className="legacy card" aria-label={employee ? "Edit employee" : "Add an employee"}>
       <h3>{employee ? `Edit ${employee.name || employee.email}` : "Add an employee"}</h3>
-      <div className="row">
-        <label>Email<input type="email" value={f.email} disabled={!!employee} onChange={(e) => set("email", e.target.value)} /></label>
-        <label>Name<input value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
-        <label>Employee ID<input value={f.employee_code} onChange={(e) => set("employee_code", e.target.value)} placeholder="Automatic" /></label>
-        <label>Joining date<input type="date" value={f.joining_date} onChange={(e) => set("joining_date", e.target.value)} /></label>
-      </div>
-      <div className="row" style={{ marginTop: 12 }}>
-        <label>Type<select value={f.employment_type} onChange={(e) => set("employment_type", e.target.value)}>{EMPLOYMENT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
-        <label>Designation<select value={f.designation_id} onChange={(e) => set("designation_id", e.target.value)}><option value="">None</option>{designations.filter((d) => d.active || d.id === f.designation_id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-        <label>Department<select value={f.department_id} onChange={(e) => set("department_id", e.target.value)}><option value="">None</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-        <label>Work location<input value={f.work_location} onChange={(e) => set("work_location", e.target.value)} /></label>
+      <div style={grid}>
+        <TextField label="Email" type="email" value={f.email} disabled={!!employee} onChange={(v) => set("email", v)} />
+        <TextField label="Name" value={f.name} onChange={(v) => set("name", v)} />
+        <TextField label="Employee ID" value={f.employee_code} placeholder="Automatic" onChange={(v) => set("employee_code", v)} />
+        <TextField label="Joining date" type="date" value={f.joining_date} onChange={(v) => set("joining_date", v)} />
+        <Select label="Type" value={f.employment_type} options={typeOptions} onChange={(v) => set("employment_type", v)} />
+        <Select label="Designation" value={f.designation_id} emptyLabel="None" options={designations.filter((d) => d.active || d.id === f.designation_id).map((d) => ({ value: d.id, label: d.name }))} onChange={(v) => set("designation_id", v)} />
+        <Select label="Department" value={f.department_id} emptyLabel="None" options={departments.map((d) => ({ value: d.id, label: d.name }))} onChange={(v) => set("department_id", v)} />
+        <TextField label="Work location" value={f.work_location} onChange={(v) => set("work_location", v)} />
       </div>
       <Errors message={err} />
-      <div className="row" style={{ marginTop: 12 }}>
-        <button className="primary" disabled={busy || (!employee && !f.email.includes("@"))} onClick={save}>{employee ? "Save" : "Add employee"}</button>
-        <button className="link" onClick={onCancel}>Cancel</button>
+      <div style={{ display: "flex", gap: 12, marginTop: 16, flexWrap: "wrap" }}>
+        <Button loading={busy} disabled={!employee && !f.email.includes("@")} onClick={save}>{employee ? "Save" : "Add employee"}</Button>
+        <Button variant="text" onClick={onCancel}>Cancel</Button>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -82,39 +85,29 @@ function EmployeesPage({ me }: { me: Me }) {
   }, [me]);
   return (
     <>
-      <div className="card">
-        <div className="row">
-          <label>Search<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, email or employee ID" /></label>
-          <span className="spacer" />
-          {canManage && <button className="primary" onClick={() => { setNote(""); setEditing("new"); }}>Add employee</button>}
-        </div>
-        <Errors message={err} />
-        {note && <p className="muted" role="status">{note}</p>}
+      <PageHeader title="Employees" subtitle="Everyone in the company" actions={canManage ? <Button onClick={() => { setNote(""); setEditing("new"); }}>Add employee</Button> : undefined} />
+      <div style={{ margin: "8px 0 16px", maxWidth: 480 }}>
+        <TextField label="Search" value={q} placeholder="Name, email or employee ID" onChange={setQ} />
       </div>
+      <Errors message={err} />
+      {note && <Alert severity="success">{note}</Alert>}
       {editing && canManage && (
         <EmployeeForm designations={designations} departments={departments} employee={editing === "new" ? undefined : editing}
           onCancel={() => setEditing(null)}
           onSaved={(e) => { setEditing(null); setNote(e.integration?.message ?? "Saved."); load(q); }} />
       )}
-      <div className="card">
-        <table>
-          <thead><tr><th>ID</th><th>Name</th><th>Designation</th><th>Department</th><th>Manager</th><th>Type</th><th>Joined</th><th>Status</th>{canManage && <th />}</tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>{r.employee_code}</td>
-                <td>{r.name || r.email}<div className="muted">{r.email}</div></td>
-                <td>{r.designation ?? ""}</td><td>{r.department ?? ""}</td><td>{r.manager ?? ""}</td>
-                <td>{EMPLOYMENT_TYPES.find((t) => t.value === r.employment_type)?.label}</td>
-                <td>{r.joining_date ?? ""}</td>
-                <td><span className={`chip ${r.status === "active" ? "approved" : r.status === "invited" ? "in_review" : "changes_required"}`}>{r.status}</span></td>
-                {canManage && <td><button className="link" onClick={() => { setNote(""); setEditing(r); }}>Edit</button></td>}
-              </tr>
-            ))}
-            {rows.length === 0 && <tr><td colSpan={9} className="muted">No employees to show.</td></tr>}
-          </tbody>
-        </table>
-      </div>
+      <DataTable label="Employees" rows={rows} getRowId={(r) => r.id} emptyMessage="No employees to show."
+        columns={[
+          { key: "code", header: "ID", render: (r) => r.employee_code },
+          { key: "name", header: "Name", render: (r) => <>{r.name || r.email}<br /><small>{r.email}</small></> },
+          { key: "designation", header: "Designation", render: (r) => r.designation ?? "" },
+          { key: "department", header: "Department", render: (r) => r.department ?? "" },
+          { key: "manager", header: "Manager", render: (r) => r.manager ?? "" },
+          { key: "type", header: "Type", render: (r) => EMPLOYMENT_TYPES.find((t) => t.value === r.employment_type)?.label ?? "" },
+          { key: "joined", header: "Joined", render: (r) => r.joining_date ?? "" },
+          { key: "status", header: "Status", render: (r) => r.status },
+          ...(canManage ? [{ key: "edit", header: "", render: (r: Employee) => <Button variant="text" onClick={() => { setNote(""); setEditing(r); }}>Edit</Button> }] : []),
+        ]} />
     </>
   );
 }
@@ -150,12 +143,10 @@ function DesignationsPage({ me }: { me: Me }) {
 
 function SignedOut({ reason }: { reason: string }) {
   return (
-    <main>
-      <div className="card">
-        <h2>Aadi Employee Management</h2>
-        <p className="muted">{reason}</p>
-        <p><a className="btn" id="signin" href="/auth/login">Sign in with Aadi</a></p>
-      </div>
+    <main style={{ maxWidth: 480, margin: "10vh auto", padding: 16 }}>
+      <h1 style={{ fontSize: 24 }}>Aadi Employee Management</h1>
+      <p>{reason}</p>
+      <a id="signin" href="/auth/login" style={{ textDecoration: "none" }}><Button>Sign in with Aadi</Button></a>
     </main>
   );
 }
@@ -164,10 +155,16 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [reason, setReason] = useState("");
   const [page, setPage] = useState<Page>("employees");
+  const [tenantUi, setTenantUi] = useState<UiConfig>({});
+  const [canStyle, setCanStyle] = useState(false);
   useEffect(() => {
     api.me().then(setMe).catch((e) => setReason((e as ApiError).status === 401 ? "Sign in to continue." : (e as ApiError).message));
   }, []);
-  if (!me) return reason ? <SignedOut reason={reason} /> : <main><p className="muted">Loading...</p></main>;
+  useEffect(() => {
+    if (me) api.uiConfig().then((r) => { setTenantUi(r.config); setCanStyle(r.can_edit); }).catch(() => undefined); // the platform look is the safe fallback
+  }, [me]);
+  const { config } = resolve({ tenant: tenantUi });
+  if (!me) return <AadiProvider config={config}>{reason ? <SignedOut reason={reason} /> : <main style={{ padding: 24 }}><p>Loading...</p></main>}</AadiProvider>;
   const pages: { id: Page; label: string; show: boolean }[] = [
     { id: "employees", label: "Employees", show: me.caps.some((c) => c.startsWith("employees.view")) },
     { id: "attendance", label: "Attendance", show: me.caps.some((c) => c.startsWith("attendance.view")) },
@@ -176,34 +173,30 @@ export default function App() {
     { id: "holidays", label: "Holidays", show: me.caps.includes("holidays.view") },
     { id: "designations", label: "Designations", show: true },
     { id: "people", label: "People and roles", show: me.caps.includes("org.users.view") },
+    { id: "appearance", label: "Appearance", show: me.caps.includes("settings.manage") },
   ];
+  const visible = pages.filter((p) => p.show);
   return (
-    <div className="app">
-      <nav className="sb" aria-label="Main">
-        <div className="brand"><span className="logo">E</span><span><b>Employee Management</b><small>Aadi</small></span></div>
-        {pages.filter((p) => p.show).map((p) => (
-          <button key={p.id} className={`nav ${page === p.id ? "active" : ""}`} onClick={() => setPage(p.id)}>{p.label}</button>
-        ))}
-        <div className="sbfoot">Sign-in and companies are managed by Aadi Identity.</div>
-      </nav>
-      <div className="mainCol">
-        <header className="top">
-          <span className="spacer" />
+    <AadiProvider config={config}>
+      <AppShell nav={visible.map((p) => ({ key: p.id, label: p.label }))} current={page} onNavigate={(k) => setPage(k as Page)} userLabel={me.name || me.email}
+        headerActions={<span className="legacy" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
           <Notices onOpen={() => me.caps.some((c) => c.startsWith("leave.view")) && setPage("leave")} />
-          <span className="who"><b>{me.name || me.email}</b>{me.email}</span>
           {me.hub_url && <a className="btn" href={me.hub_url}>Switch product</a>}
           <a className="btn" href="/auth/logout">Sign out</a>
-        </header>
-        <main id="main">
+        </span>}>
+        <div id="main">
           {page === "employees" && <EmployeesPage me={me} />}
-          {page === "attendance" && <AttendancePage me={me} />}
-          {page === "leave" && <LeavePage me={me} />}
-          {page === "payroll" && <PayrollPage me={me} />}
-          {page === "holidays" && <HolidaysPage me={me} />}
-          {page === "designations" && <DesignationsPage me={me} />}
-          {page === "people" && <OrgAdmin base="/api" title="People and roles" />}
-        </main>
-      </div>
-    </div>
+          <div className="legacy">
+            {page === "attendance" && <AttendancePage me={me} />}
+            {page === "leave" && <LeavePage me={me} />}
+            {page === "payroll" && <PayrollPage me={me} />}
+            {page === "holidays" && <HolidaysPage me={me} />}
+            {page === "designations" && <DesignationsPage me={me} />}
+            {page === "people" && <OrgAdmin base="/api" title="People and roles" />}
+          </div>
+          {page === "appearance" && canStyle && <AppearancePage current={tenantUi} onSaved={setTenantUi} />}
+        </div>
+      </AppShell>
+    </AadiProvider>
   );
 }

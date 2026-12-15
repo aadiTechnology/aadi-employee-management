@@ -4,7 +4,7 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { API_BASE } from "./config";
 import { api, ApiError, authHeader, Balance, LeaveRequest, LeaveType, Me, MyPayslip, Notice, Today } from "./api";
-import { Button, Card, colors, ErrorText, hhmm, inr, Muted, Row } from "./ui";
+import { Button, Card, ErrorText, hhmm, inr, Muted, Row, useColors, useContentStyle } from "./ui";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 
@@ -22,13 +22,15 @@ function useLoad<T>(fn: () => Promise<T>, initial: T) {
 }
 
 export function Home({ me }: { me: Me }) {
+  const content = useContentStyle();
+  const colors = useColors();
   const { data: today, error, loading, reload } = useLoad<Today | null>(api.today, null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const r = today?.record;
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(""); try { await fn(); await reload(); } catch (e) { setErr(msg(e)); } finally { setBusy(false); } };
   return (
-    <ScrollView contentContainerStyle={{ padding: 16 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
+    <ScrollView contentContainerStyle={content} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
       <Text style={{ fontSize: 22, fontWeight: "700", color: colors.ink, marginBottom: 12 }}>Hello, {me.name.split(" ")[0] || "there"}</Text>
       <Card title="Today">
         {today ? (
@@ -47,9 +49,11 @@ export function Home({ me }: { me: Me }) {
   );
 }
 
-function statusColor(s: string) { return s === "approved" ? colors.ok : s === "pending" ? colors.warn : colors.danger; }
+function statusColor(c: ReturnType<typeof useColors>, s: string) { return s === "approved" ? c.ok : s === "pending" ? c.warn : c.danger; }
 
 function AskLeave({ types, onDone }: { types: LeaveType[]; onDone: () => void }) {
+  const colors = useColors();
+  const input = { minHeight: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 8, padding: 10, marginBottom: 8, backgroundColor: colors.surface, color: colors.ink, fontSize: 16 } as const;
   const today = new Date().toISOString().slice(0, 10);
   const [typeId, setTypeId] = useState(types[0]?.id ?? "");
   const [from, setFrom] = useState(today);
@@ -78,9 +82,11 @@ function AskLeave({ types, onDone }: { types: LeaveType[]; onDone: () => void })
     </Card>
   );
 }
-const input = { borderWidth: 1, borderColor: colors.line, borderRadius: 8, padding: 10, marginBottom: 8, backgroundColor: "#fff" } as const;
+
 
 export function Leave({ me }: { me: Me }) {
+  const content = useContentStyle();
+  const colors = useColors();
   const year = new Date().getFullYear();
   const { data, error, loading, reload } = useLoad(async () => {
     const [types, balances, mine, toApprove] = await Promise.all([
@@ -93,7 +99,7 @@ export function Leave({ me }: { me: Me }) {
   const act = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); await reload(); } catch (e) { setErr(msg(e)); } };
   const confirm = (title: string, ok: () => void) => Alert.alert(title, undefined, [{ text: "No" }, { text: "Yes", onPress: ok }]);
   return (
-    <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
+    <ScrollView contentContainerStyle={content} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
       <ErrorText message={err || error} />
       {data.toApprove.length > 0 && (
         <Card title="Waiting for your decision">
@@ -117,7 +123,7 @@ export function Leave({ me }: { me: Me }) {
         {data.mine.length === 0 && <Muted>No requests yet.</Muted>}
         {data.mine.map((r) => (
           <View key={r.id} style={{ marginBottom: 8 }}>
-            <Row><Text style={{ fontWeight: "600" }}>{r.start_date}{r.end_date !== r.start_date ? ` to ${r.end_date}` : ""}</Text><Text style={{ color: statusColor(r.status), fontWeight: "600" }}>{r.status}</Text></Row>
+            <Row><Text style={{ fontWeight: "600" }}>{r.start_date}{r.end_date !== r.start_date ? ` to ${r.end_date}` : ""}</Text><Text style={{ color: statusColor(colors, r.status), fontWeight: "600" }}>{r.status}</Text></Row>
             <Muted>{r.leave_type.name} · {r.days} day(s){r.decision_note ? ` · ${r.decision_note}` : ""}</Muted>
             {r.can_cancel && <Button label="Cancel request" kind="ghost" onPress={() => confirm("Cancel this request?", () => act(() => api.cancel(r.id)))} />}
           </View>
@@ -128,6 +134,8 @@ export function Leave({ me }: { me: Me }) {
 }
 
 export function Payslips({ me }: { me: Me }) {
+  const content = useContentStyle();
+  const colors = useColors();
   const { data, error, loading, reload } = useLoad<MyPayslip[]>(api.payslips, []);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -141,7 +149,7 @@ export function Payslips({ me }: { me: Me }) {
     } catch (e) { setErr(e instanceof ApiError ? e.message : "Could not download the payslip."); } finally { setBusy(""); }
   };
   return (
-    <FlatList contentContainerStyle={{ padding: 16 }} data={data} keyExtractor={(p) => p.month} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
+    <FlatList contentContainerStyle={content} data={data} keyExtractor={(p) => p.month} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
       ListHeaderComponent={<ErrorText message={err || error} />}
       ListEmptyComponent={loading ? undefined : <Muted>No payslips yet. They appear here once your company finalises a month.</Muted>}
       renderItem={({ item }) => (
@@ -155,10 +163,12 @@ export function Payslips({ me }: { me: Me }) {
 }
 
 export function Notices({ onRead }: { onRead: () => void }) {
+  const content = useContentStyle();
+  const colors = useColors();
   const { data, error, loading, reload } = useLoad(api.notices, { unread: 0, items: [] as Notice[] });
   useEffect(() => { if (data.unread > 0) api.readAll().then(onRead).catch(() => undefined); }, [data.unread, onRead]);
   return (
-    <FlatList contentContainerStyle={{ padding: 16 }} data={data.items} keyExtractor={(n) => n.id} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
+    <FlatList contentContainerStyle={content} data={data.items} keyExtractor={(n) => n.id} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
       ListHeaderComponent={<ErrorText message={error} />} ListEmptyComponent={loading ? undefined : <Muted>Nothing new.</Muted>}
       renderItem={({ item }) => (
         <Card><Text style={{ fontWeight: item.read ? "400" : "700" }}>{item.message}</Text><Muted>{new Date(item.created_at).toLocaleString()}</Muted></Card>

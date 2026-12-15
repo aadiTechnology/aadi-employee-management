@@ -6,11 +6,21 @@ import { api, ApiError, clearToken, loadToken, Me, whenExpired } from "./src/api
 import { signIn } from "./src/auth";
 import { registerForPush, unregisterPush } from "./src/push";
 import { Home, Leave, Notices, Payslips } from "./src/screens";
-import { Button, colors, ErrorText, Muted } from "./src/ui";
+import { AadiMobileProvider } from "@aadi/mobile-ui";
+import { resolve, type UiConfig } from "@aadi/theme-engine";
+import { Button, ErrorText, Muted, useColors } from "./src/ui";
 
 type Tab = "home" | "leave" | "payslips" | "notices";
 
+/** The app inside the Aadi UI kit: the company's configuration (fetched after sign-in) is the tenant layer. */
 export default function App() {
+  const [tenantUi, setTenantUi] = useState<UiConfig>({});
+  const { config } = resolve({ tenant: tenantUi });
+  return <AadiMobileProvider config={config}><Main onSignedIn={() => api.uiConfig().then((r) => setTenantUi(r.config)).catch(() => undefined)} /></AadiMobileProvider>;
+}
+
+function Main({ onSignedIn }: { onSignedIn: () => void }) {
+  const colors = useColors();
   const [me, setMe] = useState<Me | null>(null);
   const [booting, setBooting] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -29,6 +39,7 @@ export default function App() {
 
   useEffect(() => {
     if (!me) return;
+    onSignedIn();
     registerForPush();
     refreshUnread();
     const sub = Notifications.addNotificationResponseReceivedListener((r) => {
@@ -36,7 +47,7 @@ export default function App() {
       setTab(kind.startsWith("payroll") || kind.startsWith("payslip") ? "payslips" : kind.startsWith("leave") ? "leave" : "notices");
     });
     return () => sub.remove();
-  }, [me, refreshUnread]);
+  }, [me, refreshUnread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const login = async () => {
     setBusy(true); setErr("");
@@ -47,13 +58,13 @@ export default function App() {
   if (booting) return <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator /></View>;
   if (!me) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, justifyContent: "center", padding: 24 }}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", padding: 24 }}>
         <Text style={{ fontSize: 28, fontWeight: "800", color: colors.ink }}>Aadi Employees</Text>
         <Muted>Attendance, leave and payslips.</Muted>
         <View style={{ height: 24 }} />
         <ErrorText message={err} />
         <Button label="Sign in with Aadi Identity" busy={busy} onPress={login} />
-        <StatusBar style="dark" />
+        <StatusBar style="auto" />
       </SafeAreaView>
     );
   }
@@ -64,22 +75,22 @@ export default function App() {
     { id: "notices", label: unread ? `Notices (${unread})` : "Notices", show: true },
   ];
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ flex: 1 }}>
         {tab === "home" && <Home me={me} />}
         {tab === "leave" && <Leave me={me} />}
         {tab === "payslips" && <Payslips me={me} />}
         {tab === "notices" && <Notices onRead={() => setUnread(0)} />}
       </View>
-      <View style={{ flexDirection: "row", borderTopWidth: 1, borderColor: colors.line, backgroundColor: "#fff" }}>
+      <View style={{ flexDirection: "row", borderTopWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
         {tabs.filter((t) => t.show).map((t) => (
           <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: tab === t.id }} onPress={() => setTab(t.id)} style={{ flex: 1, padding: 14, alignItems: "center" }}>
-            <Text style={{ color: tab === t.id ? colors.brand : colors.muted, fontWeight: "600" }}>{t.label}</Text>
+            <Text style={{ color: tab === t.id ? colors.primary : colors.muted, fontWeight: "600" }}>{t.label}</Text>
           </Pressable>
         ))}
         <Pressable accessibilityRole="button" onPress={logout} style={{ padding: 14 }}><Text style={{ color: colors.muted }}>Sign out</Text></Pressable>
       </View>
-      <StatusBar style="dark" />
+      <StatusBar style="auto" />
     </SafeAreaView>
   );
 }

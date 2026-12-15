@@ -30,6 +30,7 @@ CAPABILITIES = [
     Capability("leave.manage", "Set up leave types and yearly days, and cancel anyone's leave", (), "leave"),
     Capability("payroll.view", "See salaries and payslips", ("all", "own"), "payroll"),
     Capability("payroll.manage", "Set salaries, calculate and finalise payroll", (), "payroll"),
+    Capability("settings.manage", "Change the company's look and feel (name, logo, colours, layout)", (), "settings"),
 ]
 ROLES = [
     RoleDef("admin", "Administrator", description="Everything, including people, departments and roles"),
@@ -41,4 +42,4 @@ ROLES = [
     RoleDef("manager", "Manager", ("employees.view:team", "org.users.view", "holidays.view", "attendance.view:team", "attendance.checkin", "leave.view:team", "leave.request", "leave.approve:team", "payroll.view:own"), "Sees the people who report to them"),
     RoleDef("employee", "Employee", ("employees.view:own", "holidays.view", "attendance.view:own", "attendance.checkin", "leave.view:own", "leave.request", "payroll.view:own"), "Sees their own record, checks in, asks for leave and reads their payslips"),
 ]
-CATALOG = ProductCatalog("employees", CAPABILITIES, ROLES, admin_role="admin", default_role="employee", features={"employees": "Employees", "holidays": "Holidays", "attendance": "Attendance", "leave": "Leave", "payroll": "Payroll"})
+CATALOG = ProductCatalog("employees", CAPABILITIES, ROLES, admin_role="admin", default_role="employee", features={"employees": "Employees", "holidays": "Holidays", "attendance": "Attendance", "leave": "Leave", "payroll": "Payroll", "settings": "Settings"})

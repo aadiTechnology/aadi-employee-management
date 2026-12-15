@@ -1,0 +1,17 @@
+{
+  "kind": "mobile",
+  "packages": {
+    "@aadi/design-tokens": "0.1.0",
+    "@aadi/theme-engine": "0.1.0",
+    "@aadi/mobile-ui": "0.1.0"
+  },
+  "files": {
+    "design-tokens/index.ts": "6a7f0e4854e108d17f5099dbbec330c1922ccb64eea6d79793957be464d48d85",
+    "theme-engine/index.ts": "c22995eb517eb1569e206aa4aac7419683ff795062f85706c20112f3faa2337e",
+    "theme-engine/schema.json": "1c7bc3ce297037f4ccf298b8570f707855bac79e6b230036932b6df9e0497ea5",
+    "mobile-ui/AadiMobileProvider.tsx": "5c6efb92e00da43137bc19de8b616f6dc84c996a4242b2cdcd39e7e58995f7c8",
+    "mobile-ui/components.tsx": "733040eec97c44fc4cf0d076924ab67e7db5ddadc3ec3d91e8a6f66ae090d4bd",
+    "mobile-ui/index.ts": "171782fb27b34418f97ff0e2bdad9ae13c42d95d3c4600b39fcd5c25ff660142",
+    "mobile-ui/theme.ts": "952ae19f073024109c07d1d719e5982dae16102116acc699a58dfffb351702e4"
+  }
+}

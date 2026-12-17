@@ -10,6 +10,7 @@ from datetime import date, datetime, timezone
 
 from decimal import Decimal
 
+from aadi_org.uiconfig import build_ui_model
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -212,11 +213,5 @@ class PushDevice(Tenanted, Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class TenantUiConfig(Base):
-    """A company's look and feel (the "tenant" layer of the Aadi UI configuration). One row per company; validated against ui_schema.json before it is stored."""
-
-    __tablename__ = "tenant_ui_config"
-    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    config: Mapped[dict] = mapped_column(JSON, default=dict)
-    updated_by: Mapped[str] = mapped_column(String(200), default="")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+# A company's look and feel: the table, validation and API come from the organization kit (aadi_org.uiconfig), the same in every product.
+TenantUiConfig = build_ui_model(Base)

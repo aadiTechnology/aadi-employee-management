@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 
+from aadi_org import tenancy
 from aadi_org.caps import Access
 from aadi_org.router import Principal
 from aadi_org.service import OrgError, OrgService
@@ -58,6 +59,7 @@ def principal(request: Request) -> Principal:
 def current_user(request: Request, p: Principal = Depends(principal)) -> CurrentUser:
     dev_role = request.headers.get("x-dev-role", "") if request.app.state.settings.auth_mode == "dev" else ""
     with database.session() as db:
+        tenancy.scope(db, p.tenant_id)
         svc = OrgService(db, M, CATALOG)
         try:
             member = svc.resolve(p.tenant_id, p.user_id, p.email, p.name, p.identity_id)

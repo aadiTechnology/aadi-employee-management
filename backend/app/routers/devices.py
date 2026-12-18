@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from aadi_org import tenancy
 from app import db as database
 from app.auth import CurrentUser, current_user
 from app.models import PushDevice, utcnow
@@ -26,6 +27,10 @@ class DeviceIn(BaseModel):
 def register(b: DeviceIn, user: CurrentUser = Depends(current_user), db: Session = Depends(database.get_db)):
     if not TOKEN.match(b.token):
         raise HTTPException(422, "This is not a valid push token.")
+    # A token is unique across the product. A phone now used by someone in another company must leave that company first: the one deliberate cross-company step here.
+    with database.session() as other, tenancy.unscoped(other):
+        other.execute(delete(PushDevice).where(PushDevice.token == b.token, PushDevice.tenant_id != user.tenant_id))
+        other.commit()
     d = db.scalar(select(PushDevice).where(PushDevice.token == b.token))
     if d is None:
         d = PushDevice(token=b.token)

@@ -40,6 +40,7 @@ def queue(db: Session, tokens: list[str], body: str, kind: str, ref_id: str) -> 
 
 
 def _deliver(messages: list[dict]) -> None:
+    from aadi_org import tenancy
     from app import db as database
     from app.models import PushDevice
     sender = send_override or send_to_expo
@@ -51,7 +52,7 @@ def _deliver(messages: list[dict]) -> None:
                 if ticket.get("status") == "error" and (ticket.get("details") or {}).get("error") == "DeviceNotRegistered":
                     dead.append(msg["to"])
         if dead:
-            with database.session() as db:
+            with database.session() as db, tenancy.unscoped(db):  # a dead phone token is removed whichever company registered it
                 db.execute(delete(PushDevice).where(PushDevice.token.in_(dead)))
                 db.commit()
     except Exception:  # noqa: BLE001 - a push problem must never reach the person who triggered it

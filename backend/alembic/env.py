@@ -18,7 +18,9 @@ def _url() -> str:
     return _normalise_url(url)
 
 
-with create_engine(_url()).connect() as connection:
+# A migration works on every company's rows: say so to the row-level policy (it matters when the owner login is not a superuser).
+_engine = create_engine(_url(), connect_args={"options": "-c app.bypass_rls=on"})
+with _engine.connect() as connection:
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()

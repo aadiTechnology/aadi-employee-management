@@ -12,6 +12,7 @@ from datetime import date
 
 from sqlalchemy import select
 
+from aadi_org import tenancy
 from app import db as database
 from app.config import load_settings
 
@@ -50,6 +51,7 @@ def seed() -> bool:
     from app.org import CATALOG, M
 
     with database.session() as db:
+        tenancy.scope(db, TENANT_ID)
         svc = OrgService(db, M, CATALOG)
         if db.scalar(select(M.Member).where(M.Member.tenant_id == TENANT_ID)):
             return False
@@ -89,6 +91,7 @@ def seed_calendar(today=None) -> bool:
     added = False
     today = today or date.today()
     with database.session() as db:
+        tenancy.scope(db, TENANT_ID)
         if not db.scalar(select(M.Member).where(M.Member.tenant_id == TENANT_ID)):
             return False
         if not db.scalar(select(Holiday).where(Holiday.tenant_id == TENANT_ID)):
@@ -126,6 +129,7 @@ def seed_leave(today=None) -> bool:
 
     today = today or date.today()
     with database.session() as db:
+        tenancy.scope(db, TENANT_ID)
         members = {m.email: m for m in db.scalars(select(M.Member).where(M.Member.tenant_id == TENANT_ID)).all()}
         if not members or db.scalar(select(LeaveRequest).where(LeaveRequest.tenant_id == TENANT_ID)):
             return False
@@ -158,6 +162,7 @@ def seed_salaries() -> bool:
     from app.org import M
 
     with database.session() as db:
+        tenancy.scope(db, TENANT_ID)
         members = db.scalars(select(M.Member).where(M.Member.tenant_id == TENANT_ID).order_by(M.Member.email)).all()
         if not members or db.scalar(select(SalaryStructure).where(SalaryStructure.tenant_id == TENANT_ID)):
             return False
@@ -197,7 +202,7 @@ def main(argv: list[str]) -> int:
         if input("This ERASES every row of every table. Type YES to continue: ").strip() != "YES":
             print("Cancelled.")
             return 1
-        with database.session() as db:
+        with database.session() as db, tenancy.unscoped(db):  # erasing the whole (non-production) database
             print("Erased:", wipe(db))
             db.commit()
     print("Aadi-Test company added." if seed() else "Aadi-Test company already present; nothing changed.")

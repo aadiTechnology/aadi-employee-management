@@ -4,11 +4,15 @@ Override with EMPLOYEES_TEST_DATABASE_URL.
 """
 
 import os
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
+from aadi_org import tenancy
+from app import db as app_db
 from app import migrate
 from app.config import Settings, _normalise_url
 from app.main import create_app
@@ -16,8 +20,12 @@ from app.main import create_app
 TEST_URL = _normalise_url(os.environ.get("EMPLOYEES_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:15442/employees_test"))
 
 
+# The app under test signs in as an ordinary login, as in production: a superuser would skip row-level security and the tests would prove nothing.
+APP_URL = make_url(TEST_URL).set(username="employees_app_test", password="app-test-only").render_as_string(hide_password=False)
+
+
 def make_settings(**over) -> Settings:
-    base = dict(app_env="test", database_url=TEST_URL, auth_mode="dev", app_base_url="http://testserver", session_secret="test-secret",
+    base = dict(app_env="test", database_url=APP_URL, auth_mode="dev", app_base_url="http://testserver", session_secret="test-secret",
                 identity_issuer_url="", identity_client_id="", identity_client_secret="")
     base.update(over)
     return Settings(**base)
@@ -35,6 +43,10 @@ def database():
         c.execute(text("DROP SCHEMA public CASCADE"))
         c.execute(text("CREATE SCHEMA public"))
     migrate.upgrade(TEST_URL)
+    with pytest.MonkeyPatch.context() as env:  # the same function that sets up the runtime login in production
+        env.setenv("MIGRATION_DATABASE_URL", TEST_URL)
+        env.setenv("DATABASE_URL", APP_URL)
+        migrate.ensure_runtime_role()
     yield eng
 
 
@@ -52,3 +64,11 @@ def client():
 
 def as_role(role: str, tenant: str = "t1", user: str = "u-" + "x") -> dict:
     return {"X-Dev-Tenant": tenant, "X-Dev-User": user, "X-Dev-Role": role}
+
+
+@contextmanager
+def company_db(tenant: str):
+    """A test's own session, limited to one company like everything else."""
+    with app_db.session() as db:
+        tenancy.scope(db, tenant)
+        yield db

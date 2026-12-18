@@ -1,7 +1,7 @@
 """The Aadi-Test seed: 15 people, 3 departments, an employee record each, and safe to run twice."""
 from sqlalchemy import func, select
 
-from app import db as database
+from tests.conftest import company_db
 from app.models import Designation, EmployeeProfile
 from app.org import M
 from app import seed_aadi_test as seed
@@ -10,7 +10,7 @@ from app import seed_aadi_test as seed
 def test_seed_adds_the_company_once(client):
     assert seed.seed() is True
     assert seed.seed() is False
-    with database.session() as db:
+    with company_db(seed.TENANT_ID) as db:
         assert db.scalar(select(func.count()).select_from(M.Member).where(M.Member.tenant_id == seed.TENANT_ID)) == 15
         assert db.scalar(select(func.count()).select_from(M.Department).where(M.Department.tenant_id == seed.TENANT_ID)) == 3
         assert db.scalar(select(func.count()).select_from(EmployeeProfile).where(EmployeeProfile.tenant_id == seed.TENANT_ID)) == 15
@@ -34,7 +34,7 @@ def test_seed_calendar_adds_holidays_and_last_months_attendance_once(client):
     seed.seed()
     assert seed.seed_calendar(today=date(2026, 12, 10)) is True
     assert seed.seed_calendar(today=date(2026, 12, 10)) is False
-    with database.session() as db:
+    with company_db(seed.TENANT_ID) as db:
         assert db.scalar(select(func.count()).select_from(Holiday).where(Holiday.tenant_id == seed.TENANT_ID)) == len(seed.HOLIDAYS_2026)
         days = db.scalars(select(AttendanceRecord.work_date).where(AttendanceRecord.tenant_id == seed.TENANT_ID)).all()
         assert days and all(date(2026, 11, 1) <= d <= date(2026, 11, 30) and d.weekday() < 5 for d in days)
@@ -60,5 +60,5 @@ def test_seed_salaries_adds_one_per_person_once(client):
     assert seed.seed_salaries() is False
     seed.seed()
     assert seed.seed_salaries() is True and seed.seed_salaries() is False
-    with database.session() as db:
+    with company_db(seed.TENANT_ID) as db:
         assert db.scalar(select(func.count()).select_from(SalaryStructure).where(SalaryStructure.tenant_id == seed.TENANT_ID)) == 15

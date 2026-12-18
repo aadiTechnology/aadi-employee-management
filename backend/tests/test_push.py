@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from tests.conftest import company_db
 from app import push
 
 
@@ -66,10 +67,10 @@ def test_register_and_unregister_a_phone(client):
 
     from app import db as database
     from app.models import PushDevice
-    with database.session() as db:
+    with company_db("t1") as db:
         assert db.scalar(select(func.count()).select_from(PushDevice)) == 1
     assert client.delete(f"/api/devices?token={TOKEN_A}", headers=e).status_code == 204
-    with database.session() as db:
+    with company_db("t1") as db:
         assert db.scalar(select(func.count()).select_from(PushDevice)) == 0
 
 
@@ -120,7 +121,7 @@ def test_a_token_expo_no_longer_knows_is_forgotten(client, sent):
 
     from app import db as database
     from app.models import PushDevice
-    with database.session() as db:
+    with company_db("t1") as db:
         assert db.scalar(select(func.count()).select_from(PushDevice)) == 0
 
 

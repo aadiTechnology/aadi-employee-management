@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from app import db as database
+from tests.conftest import company_db
 from app.models import LeaveRequest, LeaveType
 from sqlalchemy import select
 
@@ -82,10 +82,10 @@ def test_approved_leave_is_paid_or_unpaid(client):
     days = working_days()
     for d in days[:18]:
         mark(client, hr, b, d, "present")
-    with database.session() as db:
+    with company_db("t1") as db:
         types = {t.paid: t for t in db.scalars(select(LeaveType).where(LeaveType.tenant_id == "t1")).all()}
     from app.routers.leave import ensure_types
-    with database.session() as db:
+    with company_db("t1") as db:
         types = {t.paid: t for t in ensure_types(db, "t1")}
         db.commit()
         for lt, rows in ((types[True], days[18:20]), (types[False], days[20:21])):
@@ -105,7 +105,7 @@ def test_a_record_wins_over_leave_on_the_same_day(client):
     for d in days:
         mark(client, hr, c, d, "present")
     from app.routers.leave import ensure_types
-    with database.session() as db:
+    with company_db("t1") as db:
         paid = next(t for t in ensure_types(db, "t1") if not t.paid)
         db.commit()
         db.add(LeaveRequest(tenant_id="t1", member_id=c, leave_type_id=paid.id, start_date=days[0], end_date=days[0], days=1, year_split={"2026": 1}, status="approved"))
@@ -122,7 +122,7 @@ def test_a_half_day_leave_with_no_record_leaves_half_a_day_unmarked(client):
     for d in days[1:]:
         mark(client, hr, c, d, "present")
     from app.routers.leave import ensure_types
-    with database.session() as db:
+    with company_db("t1") as db:
         paid = next(t for t in ensure_types(db, "t1") if t.paid)
         db.commit()
         db.add(LeaveRequest(tenant_id="t1", member_id=c, leave_type_id=paid.id, start_date=days[0], end_date=days[0], half_day=True, days=0.5, year_split={"2026": 0.5},
@@ -138,7 +138,7 @@ def test_pending_or_rejected_leave_does_not_pay(client):
     salary(client, pay, c, 21000)
     from app.routers.leave import ensure_types
     days = working_days()
-    with database.session() as db:
+    with company_db("t1") as db:
         paid = next(t for t in ensure_types(db, "t1") if t.paid)
         db.commit()
         for st, d in (("pending", days[0]), ("rejected", days[1])):

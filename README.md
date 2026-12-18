@@ -65,3 +65,10 @@ In the `aadi-org-kit` repository: `python tools/vendor.py install --backend <her
 - **Push**: phones register at `POST /api/devices`; a notice creates a push after the transaction commits (`backend/app/push.py`). Failures never affect the request.
 - **Hardening**: cross-site request guard (a state-changing request carrying a foreign `Origin` and no bearer token is refused), `no-store` on API responses, security headers and a Content-Security-Policy on the web pages, 1 MB request limit, length limits on text fields, rate limit on the mobile code exchange, and sign-in tests with a fake Identity.
 
+
+## Company isolation
+
+Every database session is limited to one company twice over: the application guard (`aadi_org/tenancy.py`) adds the company filter to every query and refuses a query with no company chosen, and PostgreSQL row-level security (revision 0008) enforces the same rule in the database.
+- A request gets its company from the signed-in person (`app/db.py: get_db`). Other code calls `tenancy.scope(db, tenant_id)` before its first query, or `tenancy.unscoped(db)` for the few jobs that must cross companies.
+- A new table with a `tenant_id` needs a revision that calls `tenancy.enable_rls`; `tests/test_tenant_guard.py` fails otherwise.
+- The product must run as an ordinary database login (`employees_app`): a superuser skips row-level security. The tests run that way too.

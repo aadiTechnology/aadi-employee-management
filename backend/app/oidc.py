@@ -24,6 +24,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from jwt.algorithms import RSAAlgorithm
 from sqlalchemy import select
 
+from aadi_org import tenancy
 from app import db as database
 from app.config import Settings
 from app.models import AppUser, utcnow
@@ -142,6 +143,7 @@ def record_login(claims: dict) -> str | None:
     from app.org import CATALOG, M
     tid, sub = claims["tid"], claims["sub"]
     with database.session() as db:
+        tenancy.scope(db, tid)
         user = db.scalar(select(AppUser).where(AppUser.tenant_id == tid, AppUser.user_id == sub))
         if user is None:
             db.add(AppUser(tenant_id=tid, user_id=sub, email=claims.get("email", ""), name=claims.get("name", "")))

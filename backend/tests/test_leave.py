@@ -2,6 +2,7 @@
 import importlib.util
 from datetime import date, timedelta
 from pathlib import Path
+from tests.conftest import company_db
 
 
 def H(user, role=None, tenant="t1"):
@@ -340,10 +341,10 @@ def test_creating_the_default_types_survives_another_request_getting_there_first
         def __getattr__(self, name):
             return getattr(self.real, name)
 
-    with database.session() as winner:
+    with company_db("race-co") as winner:
         ensure_types(winner, "race-co")
         winner.commit()
-    with database.session() as loser:
+    with company_db("race-co") as loser:
         rows = ensure_types(Stale(loser), "race-co")
         loser.commit()
     assert [t.name for t in rows] == ["Paid leave", "Unpaid leave"]

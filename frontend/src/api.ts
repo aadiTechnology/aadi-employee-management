@@ -28,8 +28,8 @@ export interface SummaryRow {
 }
 export interface WorkWeek { weekly_off: number[]; weekly_off_names: string[]; timezone: string }
 
-export interface LeaveType { id: string; name: string; paid: boolean; yearly_days: number | null; active: boolean }
-export interface Balance { leave_type_id: string; name: string; paid: boolean; yearly_days: number | null; used: number; pending: number; available: number | null }
+export interface LeaveType { id: string; name: string; paid: boolean; yearly_days: number | null; active: boolean; accrual: string; calendar_days: boolean; max_events: number; event_months: number }
+export interface Balance { leave_type_id: string; name: string; paid: boolean; yearly_days: number | null; used: number; pending: number; available: number | null; accrual: string; earned: number | null; events_left: number | null }
 export interface LeaveRequest {
   id: string; member: { id: string; name: string; email: string }; leave_type: { id: string; name: string; paid: boolean }; start_date: string; end_date: string;
   half_day: boolean; days: number; reason: string; status: string; decided_by: string; decided_at: string | null; decision_note: string; created_at: string;

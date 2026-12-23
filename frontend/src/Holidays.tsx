@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, ButtonRow, ConfirmDialog, DataTable, FormGrid, Section, TextField } from "@aadi/web-ui";
+import { Alert, Button, ButtonRow, ConfirmDialog, DataTable, FormGrid, PromptDialog, Section, TextField } from "@aadi/web-ui";
 import { api, ApiError, Holiday, Me } from "./api";
 
 export default function HolidaysPage({ me }: { me: Me }) {
@@ -10,10 +10,22 @@ export default function HolidaysPage({ me }: { me: Me }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Holiday | null>(null);
   const [err, setErr] = useState("");
+  const [bulk, setBulk] = useState(false);
   const canManage = me.caps.includes("holidays.manage");
   const load = useCallback(() => api.holidays(year).then(setRows).catch((e) => setErr((e as ApiError).message)), [year]);
   useEffect(() => { load(); }, [load]);
   const run = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); await load(); } catch (e) { setErr((e as ApiError).message); } };
+  // Several holidays at once, one per line: "2027-01-26, Republic Day". Lines that fail are listed; the others are added.
+  const addMany = async (text: string) => {
+    const failed: string[] = [];
+    for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+      const m = /^(\d{4}-\d{2}-\d{2})\s*[,;\t]\s*(.+)$/.exec(line);
+      if (!m) { failed.push(`${line}: write it as 2027-01-26, Name`); continue; }
+      try { await api.addHoliday(m[1], m[2].trim()); } catch (e) { failed.push(`${line}: ${(e as ApiError).message}`); }
+    }
+    await load();
+    setErr(failed.join(" | "));
+  };
   const startEdit = (h: Holiday) => { setEditing(h.id); setDate(h.date); setName(h.name); };
   const reset = () => { setEditing(null); setDate(""); setName(""); };
   return (
@@ -30,10 +42,13 @@ export default function HolidaysPage({ me }: { me: Me }) {
               {editing ? "Save holiday" : "Add holiday"}
             </Button>
             {editing && <Button variant="text" onClick={reset}>Cancel</Button>}
+            <Button variant="secondary" onClick={() => setBulk(true)}>Add several</Button>
           </ButtonRow>
         </>
       )}
       {err && <Alert severity="error">{err}</Alert>}
+      <PromptDialog open={bulk} title="Add several holidays" label="One per line: 2027-01-26, Republic Day" submitLabel="Add" multiline
+        onCancel={() => setBulk(false)} onSubmit={(t) => { setBulk(false); addMany(t); }} />
       <DataTable label="Holidays" rows={rows} getRowId={(h) => h.id} emptyMessage={`No holidays for ${year}.`} pageSize={50}
         columns={[
           { key: "date", header: "Date" }, { key: "weekday", header: "Day" }, { key: "name", header: "Holiday" },

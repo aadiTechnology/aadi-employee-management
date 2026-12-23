@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from aadi_org.uiconfig import build_ui_model
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Numeric, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Integer, ForeignKey, Index, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "intern")
@@ -117,6 +117,12 @@ class LeaveType(Tenanted, Base):
     paid: Mapped[bool] = mapped_column(Boolean, default=True)
     yearly_days: Mapped[float] = mapped_column(Float, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # How the allowance works: "yearly" (all of yearly_days at once), "monthly" (a twelfth is earned each month from January or the joining month; unused days
+    # lapse on 31 December) or "event" (yearly_days is the most for one occasion such as a wedding or a birth, and it does not reset each year).
+    accrual: Mapped[str] = mapped_column(String(10), default="yearly")
+    calendar_days: Mapped[bool] = mapped_column(Boolean, default=False)  # count every day (maternity weeks), not only working days
+    max_events: Mapped[int] = mapped_column(Integer, default=0)  # "event": how many occasions in the whole employment; 0 = no limit
+    event_months: Mapped[int] = mapped_column(Integer, default=0)  # "event": the leave must fall within this many months after the event date; 0 = no date asked
 
 
 class LeaveRequest(Tenanted, Base):
@@ -134,6 +140,7 @@ class LeaveRequest(Tenanted, Base):
     year_split: Mapped[dict] = mapped_column(JSON, default=dict)
     reason: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(12), default="pending")
+    event_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     decided_by: Mapped[str] = mapped_column(String(200), default="")
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_note: Mapped[str] = mapped_column(String(500), default="")

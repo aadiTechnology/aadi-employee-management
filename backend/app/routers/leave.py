@@ -10,6 +10,7 @@ Rules (all enforced here, not only in the screens):
 from __future__ import annotations
 
 import datetime as dt
+from typing import Literal
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from aadi_org.service import OrgService
 from app import db as database
+from app import leaverules
 from app.auth import CurrentUser, current_user, require_cap
 from app.models import DEFAULT_PAID_LEAVE_DAYS, EmployeeProfile, LeaveRequest, LeaveType, new_id, utcnow
 from app.notify import approvers_for, notify
@@ -36,6 +38,10 @@ class TypeIn(BaseModel):
     name: str = Field(max_length=80)
     paid: bool = True
     yearly_days: float = 0
+    accrual: Literal["yearly", "monthly", "event"] = "yearly"
+    calendar_days: bool = False
+    max_events: int = Field(0, ge=0, le=20)
+    event_months: int = Field(0, ge=0, le=24)
 
 
 class TypePatch(BaseModel):
@@ -51,6 +57,7 @@ class RequestIn(BaseModel):
     end_date: dt.date
     half_day: bool = False
     reason: str = Field("", max_length=500)
+    event_date: dt.date | None = None
 
 
 class DecisionIn(BaseModel):
@@ -75,16 +82,18 @@ def ensure_types(db: Session, tenant: str) -> list[LeaveType]:
 
 
 def _type_out(t: LeaveType) -> dict:
-    return {"id": t.id, "name": t.name, "paid": t.paid, "yearly_days": t.yearly_days if t.paid else None, "active": t.active}
+    limited = t.paid or t.accrual == "event"
+    return {"id": t.id, "name": t.name, "paid": t.paid, "yearly_days": t.yearly_days if limited else None, "active": t.active,
+            "accrual": t.accrual, "calendar_days": t.calendar_days, "max_events": t.max_events, "event_months": t.event_months}
 
 
-def _days(db: Session, tenant: str, start: dt.date, end: dt.date, half: bool) -> tuple[float, dict[str, float]]:
+def _days(db: Session, tenant: str, start: dt.date, end: dt.date, half: bool, every_day: bool = False) -> tuple[float, dict[str, float]]:
     off, _ = get_settings(db, tenant)
     hol = holidays_between(db, tenant, start, end)
     split: dict[str, float] = {}
     d = start
     while d <= end:
-        if day_kind(d, off, hol) == "working":
+        if every_day or day_kind(d, off, hol) == "working":
             split[str(d.year)] = split.get(str(d.year), 0) + (0.5 if half else 1)
         d += timedelta(days=1)
     return sum(split.values()), split
@@ -96,14 +105,45 @@ def _used(db: Session, tenant: str, member_id: str, type_id: str, year: int, sta
     return sum((r.year_split or {}).get(str(year), 0) for r in rows if r.id != exclude)
 
 
-def _check_balance(db: Session, tenant: str, member_id: str, lt: LeaveType, split: dict[str, float], statuses: tuple[str, ...], exclude: str = "") -> None:
+def _requests(db: Session, tenant: str, member_id: str, type_id: str, statuses: tuple[str, ...], exclude: str) -> list[LeaveRequest]:
+    rows = db.scalars(select(LeaveRequest).where(LeaveRequest.tenant_id == tenant, LeaveRequest.member_id == member_id, LeaveRequest.leave_type_id == type_id,
+                                                 LeaveRequest.status.in_(statuses))).all()
+    return [r for r in rows if r.id != exclude]
+
+
+def _joining(db: Session, tenant: str, member_id: str) -> dt.date | None:
+    return db.scalar(select(EmployeeProfile.joining_date).where(EmployeeProfile.tenant_id == tenant, EmployeeProfile.member_id == member_id))
+
+
+def _end_month(end: dt.date, year: int) -> int:
+    return end.month if end.year == year else 12
+
+
+def _check_balance(db: Session, tenant: str, member_id: str, lt: LeaveType, split: dict[str, float], statuses: tuple[str, ...], end: dt.date,
+                   exclude: str = "") -> None:
+    status = 422 if not exclude else 409
+    if lt.accrual == "event":
+        days = sum(split.values())
+        if days > lt.yearly_days:
+            raise HTTPException(status, f"{lt.name} is at most {lt.yearly_days:g} day(s) each time; {days:g} asked for.")
+        if lt.max_events and len(_requests(db, tenant, member_id, lt.id, statuses, exclude)) >= lt.max_events:
+            times = "once" if lt.max_events == 1 else f"{lt.max_events} times"
+            raise HTTPException(status, f"{lt.name} can be taken {times} during employment, and that has been used.")
+        return
     if not lt.paid:
         return
     for year, days in split.items():
-        taken = _used(db, tenant, member_id, lt.id, int(year), statuses, exclude)
-        if taken + days > lt.yearly_days:
-            left = max(lt.yearly_days - taken, 0)
-            raise HTTPException(422 if not exclude else 409, f"Not enough {lt.name.lower()} for {year}: {left:g} day(s) left, {days:g} asked for.")
+        y = int(year)
+        if lt.accrual == "monthly":
+            taken = [(_end_month(r.end_date, y), (r.year_split or {}).get(year, 0)) for r in _requests(db, tenant, member_id, lt.id, statuses, exclude)
+                     if (r.year_split or {}).get(year)]
+            short = leaverules.month_short_of(lt.yearly_days, y, _joining(db, tenant, member_id), taken, _end_month(end, y), days)
+            if short:
+                raise HTTPException(status, f"Not enough {lt.name.lower()}: {short[1]:g} day(s) free by {dt.date(y, short[0], 1):%B %Y}, {days:g} asked for.")
+            continue
+        used = _used(db, tenant, member_id, lt.id, y, statuses, exclude)
+        if used + days > lt.yearly_days:
+            raise HTTPException(status, f"Not enough {lt.name.lower()} for {year}: {max(lt.yearly_days - used, 0):g} day(s) left, {days:g} asked for.")
 
 
 def _member(db: Session, tenant: str, member_id: str):
@@ -128,6 +168,7 @@ def _out(r: LeaveRequest, members: dict, types: dict, user: CurrentUser, today: 
             "leave_type": {"id": r.leave_type_id, "name": t.name if t else "", "paid": t.paid if t else True},
             "start_date": r.start_date.isoformat(), "end_date": r.end_date.isoformat(), "half_day": r.half_day, "days": r.days, "reason": r.reason, "status": r.status,
             "decided_by": r.decided_by, "decided_at": r.decided_at.isoformat() if r.decided_at else None, "decision_note": r.decision_note,
+            "event_date": r.event_date.isoformat() if r.event_date else None,
             "created_at": r.created_at.isoformat(), "can_approve": r.status == "pending" and m is not None and _can_decide(user, m), "can_cancel": bool(can_cancel)}
 
 
@@ -162,13 +203,19 @@ def add_type(b: TypeIn, user: CurrentUser = Depends(require_cap("leave.manage"))
     name = b.name.strip()
     if not name:
         raise HTTPException(422, "Enter a name.")
+    if b.accrual == "monthly" and not b.paid:
+        raise HTTPException(422, "Only paid leave can be earned each month.")
+    if b.accrual == "event" and b.yearly_days <= 0:
+        raise HTTPException(422, "Enter the most days for one occasion.")
     if b.paid and b.yearly_days <= 0:
         raise HTTPException(422, "A paid leave type needs a yearly number of days above zero.")
     if b.yearly_days > 366:
         raise HTTPException(422, "Yearly days cannot be more than 366.")
     if any(t.name.lower() == name.lower() for t in db.scalars(select(LeaveType).where(LeaveType.tenant_id == user.tenant_id)).all()):
         raise HTTPException(409, "A leave type with this name already exists.")
-    t = LeaveType(tenant_id=user.tenant_id, name=name, paid=b.paid, yearly_days=b.yearly_days if b.paid else 0)
+    event = b.accrual == "event"
+    t = LeaveType(tenant_id=user.tenant_id, name=name, paid=b.paid, yearly_days=b.yearly_days if b.paid or event else 0, accrual=b.accrual,
+                  calendar_days=b.calendar_days, max_events=b.max_events if event else 0, event_months=b.event_months if event else 0)
     db.add(t)
     db.flush()
     _svc(db).audit(user.tenant_id, user.email or user.user_id, "leave_type.created", "leave_type", t.id, name=name, paid=b.paid)
@@ -189,7 +236,7 @@ def update_type(tid: str, b: TypePatch, user: CurrentUser = Depends(require_cap(
             raise HTTPException(409, "A leave type with this name already exists.")
         t.name = name
     if b.yearly_days is not None:
-        if not t.paid:
+        if not t.paid and t.accrual != "event":
             raise HTTPException(422, "Unpaid leave has no yearly days.")
         if not 0 < b.yearly_days <= 366:
             raise HTTPException(422, "Yearly days must be above zero and at most 366.")
@@ -214,13 +261,26 @@ def balance(year: int = 0, member_id: str = "", user: CurrentUser = Depends(requ
         raise HTTPException(403, "Your role does not allow you to see this person's leave.")
     _member(db, user.tenant_id, member_id)
     out = []
+    today = today_in(get_settings(db, user.tenant_id)[1])
+    joining = _joining(db, user.tenant_id, member_id)
     for t in ensure_types(db, user.tenant_id):
         if not t.active:
             continue
         used = _used(db, user.tenant_id, member_id, t.id, year, ("approved",))
         pending = _used(db, user.tenant_id, member_id, t.id, year, ("pending",))
-        out.append({"leave_type_id": t.id, "name": t.name, "paid": t.paid, "yearly_days": t.yearly_days if t.paid else None, "used": used, "pending": pending,
-                    "available": max(t.yearly_days - used - pending, 0) if t.paid else None})
+        row = {"leave_type_id": t.id, "name": t.name, "paid": t.paid, "accrual": t.accrual, "used": used, "pending": pending,
+               "yearly_days": t.yearly_days if t.paid or t.accrual == "event" else None, "available": None, "earned": None, "events_left": None}
+        if t.accrual == "event":
+            events = len(_requests(db, user.tenant_id, member_id, t.id, ("pending", "approved"), ""))
+            row["events_left"] = max(t.max_events - events, 0) if t.max_events else None
+            row["available"] = 0 if row["events_left"] == 0 else t.yearly_days
+        elif t.paid:
+            total = t.yearly_days
+            if t.accrual == "monthly":
+                month = 12 if year < today.year else today.month if year == today.year else 0
+                total = row["earned"] = leaverules.earned(t.yearly_days, year, month, joining)
+            row["available"] = max(round(total - used - pending, 2), 0)
+        out.append(row)
     db.commit()
     return {"year": year, "member_id": member_id, "balances": out}
 
@@ -245,7 +305,15 @@ def create_request(b: RequestIn, user: CurrentUser = Depends(require_cap("leave.
     prof = db.scalar(select(EmployeeProfile).where(EmployeeProfile.tenant_id == user.tenant_id, EmployeeProfile.member_id == user.member_id))
     if prof and ((prof.joining_date and b.start_date < prof.joining_date) or (prof.exit_date and b.end_date > prof.exit_date)):
         raise HTTPException(422, "These dates are outside your employment dates.")
-    days, split = _days(db, user.tenant_id, b.start_date, b.end_date, b.half_day)
+    if lt.calendar_days and b.half_day:
+        raise HTTPException(422, f"{lt.name} is taken in whole days.")
+    if lt.accrual == "event" and lt.event_months:
+        if b.event_date is None:
+            raise HTTPException(422, f"Enter the date of the event (for example the birth) for {lt.name.lower()}.")
+        last = leaverules.months_after(b.event_date, lt.event_months)
+        if b.start_date < b.event_date or b.end_date > last:
+            raise HTTPException(422, f"{lt.name} must be taken between {b.event_date} and {last}.")
+    days, split = _days(db, user.tenant_id, b.start_date, b.end_date, b.half_day, lt.calendar_days)
     if days == 0:
         raise HTTPException(422, "There are no working days in this range (weekly offs and holidays are not counted).")
     clash = db.scalar(select(LeaveRequest.id).where(LeaveRequest.tenant_id == user.tenant_id, LeaveRequest.member_id == user.member_id,
@@ -253,9 +321,9 @@ def create_request(b: RequestIn, user: CurrentUser = Depends(require_cap("leave.
                                                     LeaveRequest.end_date >= b.start_date))
     if clash:
         raise HTTPException(409, "You already have leave asked for or approved on some of these dates.")
-    _check_balance(db, user.tenant_id, user.member_id, lt, split, ("pending", "approved"))
+    _check_balance(db, user.tenant_id, user.member_id, lt, split, ("pending", "approved"), b.end_date)
     r = LeaveRequest(tenant_id=user.tenant_id, member_id=user.member_id, leave_type_id=lt.id, start_date=b.start_date, end_date=b.end_date, half_day=b.half_day,
-                     days=days, year_split=split, reason=b.reason.strip()[:500], status="pending")
+                     days=days, year_split=split, event_date=b.event_date if lt.event_months else None, reason=b.reason.strip()[:500], status="pending")
     db.add(r)
     db.flush()
     me = _member(db, user.tenant_id, user.member_id)
@@ -301,7 +369,7 @@ def approve(rid: str, b: DecisionIn, user: CurrentUser = Depends(current_user), 
     if r.status != "pending":
         raise HTTPException(409, f"This request is already {r.status}.")
     lt = db.get(LeaveType, r.leave_type_id)
-    _check_balance(db, user.tenant_id, r.member_id, lt, r.year_split or {}, ("approved",), exclude=r.id)
+    _check_balance(db, user.tenant_id, r.member_id, lt, r.year_split or {}, ("approved",), r.end_date, exclude=r.id)
     r.status, r.decided_by, r.decided_at, r.decision_note = "approved", user.email or user.user_id, utcnow(), b.note.strip()[:500]
     notify(db, user.tenant_id, r.member_id, "leave.approved", f"Your {lt.name.lower()} from {r.start_date} to {r.end_date} was approved.", r.id)
     _svc(db).audit(user.tenant_id, user.email or user.user_id, "leave.approved", "leave_request", r.id, member_id=r.member_id, days=r.days)

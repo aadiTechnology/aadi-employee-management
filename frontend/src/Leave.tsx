@@ -14,7 +14,12 @@ function Balances({ year, refresh }: { year: number; refresh: number }) {
     <div id="balances" style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))" }}>
       {rows.map((b) => (
         <Section key={b.leave_type_id} title={b.name}>
-          {b.paid ? (
+          {b.accrual === "event" ? (
+            <><p>Up to <b>{b.yearly_days}</b> days each time{b.paid ? "" : ", without pay"}</p>
+              <Caption>{b.events_left === null ? `${b.used} day(s) taken in ${year}` : `${b.events_left} occasion(s) left`}{b.pending ? `, ${b.pending} waiting for a decision` : ""}</Caption></>
+          ) : b.accrual === "monthly" ? (
+            <><p><b>{b.available}</b> days free now ({b.earned} of {b.yearly_days} earned in {year})</p><Caption>{b.used} taken, {b.pending} waiting for a decision. Unused days lapse on 31 December.</Caption></>
+          ) : b.paid ? (
             <><p><b>{b.available}</b> of {b.yearly_days} days left in {year}</p><Caption>{b.used} taken, {b.pending} waiting for a decision</Caption></>
           ) : <Caption>Not limited. {b.used} day(s) taken in {year}. Salary is reduced for these days.</Caption>}
         </Section>
@@ -24,16 +29,18 @@ function Balances({ year, refresh }: { year: number; refresh: number }) {
 }
 
 function AskForm({ types, onDone }: { types: LeaveType[]; onDone: () => void }) {
-  const [f, setF] = useState({ leave_type_id: "", start_date: "", end_date: "", half_day: false, reason: "" });
+  const [f, setF] = useState({ leave_type_id: "", start_date: "", end_date: "", half_day: false, reason: "", event_date: "" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k: string, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
-  const typeId = f.leave_type_id || types[0]?.id || "";
+  const typeId = f.leave_type_id || (types.find((t) => t.accrual === "monthly") ?? types[0])?.id || "";
+  const chosen = types.find((t) => t.id === typeId);
+  const half = f.half_day && !chosen?.calendar_days;
   const submit = async () => {
     setErr(""); setBusy(true);
     try {
-      await api.askLeave({ ...f, leave_type_id: typeId, end_date: f.half_day ? f.start_date : f.end_date || f.start_date });
-      setF({ leave_type_id: "", start_date: "", end_date: "", half_day: false, reason: "" });
+      await api.askLeave({ ...f, half_day: half, leave_type_id: typeId, end_date: half ? f.start_date : f.end_date || f.start_date, event_date: (chosen?.event_months && f.event_date) || null });
+      setF({ leave_type_id: "", start_date: "", end_date: "", half_day: false, reason: "", event_date: "" });
       onDone();
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -42,8 +49,9 @@ function AskForm({ types, onDone }: { types: LeaveType[]; onDone: () => void }) 
       <FormGrid>
         <Select label="Type" value={typeId} onChange={(v) => set("leave_type_id", v)} options={types.map((t) => ({ value: t.id, label: t.name }))} />
         <TextField label="From" type="date" value={f.start_date} onChange={(v) => set("start_date", v)} />
-        <TextField label="To" type="date" value={f.half_day ? f.start_date : f.end_date} disabled={f.half_day} onChange={(v) => set("end_date", v)} />
-        <Checkbox label="Half day" checked={f.half_day} onChange={(c) => set("half_day", c)} />
+        <TextField label="To" type="date" value={half ? f.start_date : f.end_date} disabled={half} onChange={(v) => set("end_date", v)} />
+        {!chosen?.calendar_days && <Checkbox label="Half day" checked={f.half_day} onChange={(c) => set("half_day", c)} />}
+        {!!chosen?.event_months && <TextField label="Date of birth of the child" type="date" value={f.event_date} onChange={(v) => set("event_date", v)} />}
         <TextField label="Reason" value={f.reason} onChange={(v) => set("reason", v)} />
       </FormGrid>
       <Button loading={busy} disabled={!f.start_date || !typeId} onClick={submit}>Send request</Button>
@@ -72,7 +80,22 @@ function Decisions({ rows, onDone }: { rows: LeaveRequest[]; onDone: () => void 
   );
 }
 
+// The leave types of the common Indian policy. Adding them never changes types that already exist with the same name.
+const STANDARD = [
+  { name: "Monthly paid leave", paid: true, yearly_days: 12, accrual: "monthly" },
+  { name: "Marriage leave", paid: true, yearly_days: 3, accrual: "event", max_events: 1 },
+  { name: "Paternity leave", paid: true, yearly_days: 2, accrual: "event", max_events: 2, event_months: 6 },
+  { name: "Maternity leave", paid: false, yearly_days: 182, accrual: "event", calendar_days: true },
+];
+const rule = (t: LeaveType) => {
+  if (t.accrual === "monthly") return "Earned each month, lapses 31 December";
+  if (t.accrual !== "event") return "Each calendar year";
+  const limit = t.max_events ? `, ${t.max_events === 1 ? "once" : `${t.max_events} times`} in employment` : "";
+  return `Per occasion${limit}${t.event_months ? `, within ${t.event_months} months` : ""}${t.calendar_days ? ", every day counted" : ""}`;
+};
+
 function TypesCard({ onChange }: { onChange: () => void }) {
+  const [adding, setAdding] = useState(false);
   const [rows, setRows] = useState<LeaveType[]>([]);
   const [name, setName] = useState("");
   const [days, setDays] = useState("");
@@ -82,15 +105,22 @@ function TypesCard({ onChange }: { onChange: () => void }) {
   const load = useCallback(() => api.leaveTypes(true).then(setRows).catch((e) => setErr((e as ApiError).message)), []);
   useEffect(() => { load(); }, [load]);
   const run = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); await load(); onChange(); } catch (e) { setErr((e as ApiError).message); } };
+  const missing = STANDARD.filter((s) => !rows.some((t) => t.name.toLowerCase() === s.name.toLowerCase()));
+  const addStandard = () => run(async () => {
+    for (const s of missing) await api.addLeaveType(s);
+    const old = rows.find((t) => t.name === "Paid leave" && t.active);
+    if (old) await api.updateLeaveType(old.id, { active: false });
+  });
   return (
     <Section title="Leave types">
       <DataTable label="Leave types" rows={rows} getRowId={(t) => t.id} pageSize={50}
         columns={[
           { key: "name", header: "Name", render: (t) => <>{t.name} {!t.active && <StatusChip label="inactive" />}</> },
-          { key: "kind", header: "Kind", render: (t) => (t.paid ? "Paid" : "Unpaid") }, { key: "days", header: "Days a year", render: (t) => (t.paid ? t.yearly_days : "Not limited") },
+          { key: "kind", header: "Kind", render: (t) => (t.paid ? "Paid" : "Unpaid") }, { key: "days", header: "Days", render: (t) => t.yearly_days ?? "Not limited" },
+          { key: "rule", header: "Rule", render: rule },
           { key: "act", header: "", render: (t) => (
             <>
-              {t.paid && <Button variant="text" onClick={() => setChanging(t)}>Change days</Button>}
+              {t.yearly_days !== null && <Button variant="text" onClick={() => setChanging(t)}>Change days</Button>}
               <Button variant="text" onClick={() => run(() => api.updateLeaveType(t.id, { active: !t.active }))}>{t.active ? "Deactivate" : "Activate"}</Button>
             </>
           ) },
@@ -101,8 +131,12 @@ function TypesCard({ onChange }: { onChange: () => void }) {
         {paid && <TextField label="Days a year" type="number" min={1} max={366} value={days} onChange={setDays} />}
       </FormGrid>
       <Button disabled={!name.trim() || (paid && !Number(days))} onClick={() => run(async () => { await api.addLeaveType({ name, paid, yearly_days: paid ? Number(days) : 0 }); setName(""); setDays(""); })}>Add type</Button>
+      {missing.length > 0 && <Button variant="secondary" onClick={() => setAdding(true)}>Add standard policy types</Button>}
+      <ConfirmDialog open={adding} title="Add the standard leave types?" confirmLabel="Add them" cancelLabel="Not now"
+        message={`Adds ${missing.map((s) => s.name.toLowerCase()).join(", ")}, and switches off "Paid leave". "Unpaid leave" stays.`}
+        onCancel={() => setAdding(false)} onConfirm={() => { setAdding(false); addStandard(); }} />
       <Err message={err} />
-      <PromptDialog open={!!changing} title={`Days a year for ${changing?.name ?? ""}`} label="Days" initialValue={String(changing?.yearly_days ?? "")}
+      <PromptDialog open={!!changing} title={`Days for ${changing?.name ?? ""}`} label="Days" initialValue={String(changing?.yearly_days ?? "")}
         onCancel={() => setChanging(null)} onSubmit={(v) => { const t = changing; setChanging(null); if (t && Number(v)) run(() => api.updateLeaveType(t.id, { yearly_days: Number(v) })); }} />
     </Section>
   );

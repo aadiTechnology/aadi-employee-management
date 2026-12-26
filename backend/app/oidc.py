@@ -111,7 +111,7 @@ def _serializer(settings: Settings, salt: str) -> URLSafeTimedSerializer:
 
 NO_ACCOUNT_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>No account yet</title><style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:15vh auto;padding:0 20px;color:#1c2540}}a{{color:#2457d6}}</style></head>
-<body><h2>No account in this product yet</h2><p>{message}</p><p><a href="{hub}">Back to your Aadi products</a></p></body></html>"""
+<body><h2>No account in this product yet</h2><p>{message}</p><p><a href="/auth/logout">Sign out and use another account</a></p><p><a href="{hub}">Back to your Aadi products</a></p></body></html>"""
 
 
 def read_session(request: Request) -> dict | None:

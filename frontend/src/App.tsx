@@ -137,12 +137,13 @@ function DesignationsPage({ me }: { me: Me }) {
   );
 }
 
-function SignedOut({ reason }: { reason: string }) {
+function SignedOut({ reason, signedIn }: { reason: string; signedIn: boolean }) {
   return (
     <main style={{ maxWidth: 480, margin: "10vh auto", padding: 16 }}>
       <h1 style={{ fontSize: 24 }}>Aadi Employee Management</h1>
       <p>{reason}</p>
       <a id="signin" href="/auth/login" style={{ textDecoration: "none" }}><Button>Sign in with Aadi</Button></a>
+      {signedIn && <p><a href="/auth/logout">Sign out and use another account</a></p>}
     </main>
   );
 }
@@ -150,17 +151,21 @@ function SignedOut({ reason }: { reason: string }) {
 export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [reason, setReason] = useState("");
+  const [signedIn, setSignedIn] = useState(false); // signed in at Aadi but refused here: there must still be a way out
   const [page, setPage] = useState<Page>("employees");
   const [tenantUi, setTenantUi] = useState<UiConfig>({});
   const [canStyle, setCanStyle] = useState(false);
   useEffect(() => {
-    api.me().then(setMe).catch((e) => setReason((e as ApiError).status === 401 ? "Sign in to continue." : (e as ApiError).message));
+    api.me().then(setMe).catch((e) => {
+      setSignedIn((e as ApiError).status === 403);
+      setReason((e as ApiError).status === 401 ? "Sign in to continue." : (e as ApiError).message);
+    });
   }, []);
   useEffect(() => {
     if (me) api.uiConfig().then((r) => { setTenantUi(r.config); setCanStyle(r.can_edit); }).catch(() => undefined); // the platform look is the safe fallback
   }, [me]);
   const { config } = resolve({ tenant: tenantUi });
-  if (!me) return <AadiProvider config={config}>{reason ? <SignedOut reason={reason} /> : <main style={{ padding: 24 }}><p>Loading...</p></main>}</AadiProvider>;
+  if (!me) return <AadiProvider config={config}>{reason ? <SignedOut reason={reason} signedIn={signedIn} /> : <main style={{ padding: 24 }}><p>Loading...</p></main>}</AadiProvider>;
   const pages: { id: Page; label: string; show: boolean }[] = [
     { id: "employees", label: "Employees", show: me.caps.some((c) => c.startsWith("employees.view")) },
     { id: "attendance", label: "Attendance", show: me.caps.some((c) => c.startsWith("attendance.view")) },

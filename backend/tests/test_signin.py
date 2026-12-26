@@ -74,7 +74,7 @@ def test_a_second_person_needs_an_account_first(client, key):
     c.get("/auth/callback", params={"code": "c", "state": start(c, seen)})  # the first person becomes admin
     c2, seen2 = make_client(key, {"sub": "user-2", "email": "second@acme.test"})
     r = c2.get("/auth/callback", params={"code": "c", "state": start(c2, seen2)})
-    assert r.status_code == 403 and "No account in this product" in r.text
+    assert r.status_code == 403 and "No account in this product" in r.text and 'href="/auth/logout"' in r.text
 
 
 def test_state_mismatch_bad_token_and_identity_refusal(client, key):

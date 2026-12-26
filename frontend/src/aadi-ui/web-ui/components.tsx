@@ -222,7 +222,8 @@ export function AppShell({ nav, current, onNavigate, userLabel, headerActions, c
   return (
     <Box sx={{ minHeight: "100vh", "@supports (min-height: 100dvh)": { minHeight: "100dvh" }, bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <AppBar position="static" color="primary" elevation={0} sx={{ paddingTop: "env(safe-area-inset-top)", ...inset }}>
-        <Toolbar sx={{ gap: 1, minWidth: 0 }}>
+        {/* The bar is painted in the main colour, so buttons in it take the bar's text colour; in their own (main) colour they would not be seen. */}
+        <Toolbar sx={{ gap: 1, minWidth: 0, "& .MuiButton-root": { color: "inherit", borderColor: "currentColor" } }}>
           {compact && (
             <IconButton color="inherit" edge="start" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}>
               <Box component="span" aria-hidden sx={{ fontSize: 24, lineHeight: 1 }}>☰</Box>

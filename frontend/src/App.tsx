@@ -12,6 +12,8 @@ import ProfilePage from "./Profile";
 import DashboardPage from "./Dashboard";
 import AppearancePage from "./Appearance";
 
+import EmployeeUpload from "./EmployeeUpload";
+
 type Page = "appearance" | "dashboard" | "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people" | "profile";
 
 function Errors({ message }: { message: string }) {
@@ -52,7 +54,7 @@ function EmployeeForm({ designations, departments, onSaved, onCancel, employee }
         <TextField label="Email" type="email" value={f.email} disabled={!!employee} onChange={(v) => set("email", v)} />
         <TextField label="Name" value={f.name} onChange={(v) => set("name", v)} />
         <TextField label="Employee ID" value={f.employee_code} placeholder="Automatic" onChange={(v) => set("employee_code", v)} />
-        <TextField label="Joining date" type="date" value={f.joining_date} onChange={(v) => set("joining_date", v)} />
+        <TextField label="Joining date *" type="date" value={f.joining_date} onChange={(v) => set("joining_date", v)} />
         <Select label="Type" value={f.employment_type} options={typeOptions} onChange={(v) => set("employment_type", v)} />
         <Select label="Designation" value={f.designation_id} emptyLabel="None" options={designations.filter((d) => d.active || d.id === f.designation_id).map((d) => ({ value: d.id, label: d.name }))} onChange={(v) => set("designation_id", v)} />
         <Select label="Department" value={f.department_id} emptyLabel="None" options={departments.map((d) => ({ value: d.id, label: d.name }))} onChange={(v) => set("department_id", v)} />
@@ -60,7 +62,7 @@ function EmployeeForm({ designations, departments, onSaved, onCancel, employee }
       </div>
       <Errors message={err} />
       <div style={{ display: "flex", gap: 12, marginTop: 16, flexWrap: "wrap" }}>
-        <Button loading={busy} disabled={!employee && !f.email.includes("@")} onClick={save}>{employee ? "Save" : "Add employee"}</Button>
+        <Button loading={busy} disabled={!employee && (!f.joining_date || !f.email.includes("@"))} onClick={save}>{employee ? "Save" : "Add employee"}</Button>
         <Button variant="text" onClick={onCancel}>Cancel</Button>
       </div>
     </Section>
@@ -75,6 +77,7 @@ function EmployeesPage({ me }: { me: Me }) {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [editing, setEditing] = useState<Employee | "new" | null>(null);
+  const [uploading, setUploading] = useState(false);
   const canManage = me.caps.includes("employees.manage");
   const load = useCallback(async (query: string) => {
     try { setRows(await api.employees(query)); setErr(""); } catch (e) { setErr((e as ApiError).message); }
@@ -86,12 +89,13 @@ function EmployeesPage({ me }: { me: Me }) {
   }, [me]);
   return (
     <>
-      <PageHeader title="Employees" subtitle="Everyone in the company" actions={canManage ? <Button onClick={() => { setNote(""); setEditing("new"); }}>Add employee</Button> : undefined} />
+      <PageHeader title="Employees" subtitle="Everyone in the company" actions={canManage ? <div style={{ display: "flex", gap: 8 }}><Button variant="secondary" onClick={() => { setNote(""); setEditing(null); setUploading(true); }}>Upload from Excel</Button><Button onClick={() => { setNote(""); setUploading(false); setEditing("new"); }}>Add employee</Button></div> : undefined} />
       <div style={{ margin: "8px 0 16px", maxWidth: 480 }}>
         <TextField label="Search" value={q} placeholder="Name, email or employee ID" onChange={setQ} />
       </div>
       <Errors message={err} />
       {note && <Alert severity="success">{note}</Alert>}
+      {uploading && canManage && <EmployeeUpload onCancel={() => setUploading(false)} onDone={(m) => { setNote(m); load(q); }} />}
       {editing && canManage && (
         <EmployeeForm designations={designations} departments={departments} employee={editing === "new" ? undefined : editing}
           onCancel={() => setEditing(null)}

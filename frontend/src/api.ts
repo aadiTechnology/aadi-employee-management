@@ -89,6 +89,25 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+export interface ImportReport {
+  ok: boolean; dry_run: boolean; imported: boolean; total: number; valid: number; with_errors: number; new_departments: string[];
+  errors: { row: number; email: string; problems: string[] }[];
+  preview: { row: number; email: string; name: string; role: string; department: string; joining_date: string }[];
+  created?: number; identity_notified?: number; identity_issues?: { row: number; email: string; message: string }[];
+}
+
+async function upload<T>(path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api${path}`, { method: "POST", credentials: "same-origin", body: form });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try { const d = await res.json(); if (typeof d.detail === "string") msg = d.detail; } catch { /* keep the generic message */ }
+    throw new ApiError(msg, res.status);
+  }
+  return (await res.json()) as T;
+}
+
 export interface UiConfigResponse { config: import("@aadi/theme-engine").UiConfig; schema_version: number; can_edit: boolean }
 
 export const api = {
@@ -99,6 +118,7 @@ export const api = {
   employee: (id: string) => call<Employee>("GET", `/employees/${id}`),
   employees: (q = "") => call<{ employees: Employee[] }>("GET", `/employees${q ? `?q=${encodeURIComponent(q)}` : ""}`).then((r) => r.employees),
   addEmployee: (b: Record<string, unknown>) => call<Employee>("POST", "/employees", b),
+  importEmployees: (file: File, dryRun: boolean) => upload<ImportReport>(`/employees/import${dryRun ? "?dry_run=true" : ""}`, file),
   updateEmployee: (id: string, b: Record<string, unknown>) => call<Employee>("PATCH", `/employees/${id}`, b),
   designations: () => call<{ designations: Designation[] }>("GET", "/designations").then((r) => r.designations),
   addDesignation: (name: string) => call<Designation>("POST", "/designations", { name }),

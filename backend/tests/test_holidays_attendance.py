@@ -1,6 +1,10 @@
 """Holidays, the work week and attendance: who may do what, and the counts."""
+import pytest
 import importlib.util
 from pathlib import Path
+
+
+pytestmark = pytest.mark.usefixtures("five_day_week")
 
 
 def H(user, role=None, tenant="t1"):
@@ -47,16 +51,16 @@ def test_holidays_are_per_company_and_validated(client):
 
 # ---- the work week ----------------------------------------------------------------------------------------------------
 
-def test_the_work_week_defaults_to_saturday_and_sunday_and_hr_can_change_it(client):
-    hr, emp = H("hr1", "hr_admin"), H("e1", "employee")
-    assert client.get("/api/attendance/settings", headers=emp).json()["weekly_off"] == [5, 6]
+def test_only_the_administrator_changes_the_work_week(client):
+    admin, hr, emp = H("ad1", "admin"), H("hr1", "hr_admin"), H("e1", "employee")
     assert client.put("/api/attendance/settings", json={"weekly_off": [6], "timezone": "Asia/Kolkata"}, headers=emp).status_code == 403
-    r = client.put("/api/attendance/settings", json={"weekly_off": [6, 6], "timezone": "Asia/Kolkata"}, headers=hr)
-    assert r.json()["weekly_off_names"] == ["Sunday"]
-    assert client.get("/api/attendance/settings", headers=emp).json()["weekly_off"] == [6]
-    assert client.put("/api/attendance/settings", json={"weekly_off": [7], "timezone": "Asia/Kolkata"}, headers=hr).status_code == 422
-    assert client.put("/api/attendance/settings", json={"weekly_off": [0, 1, 2, 3, 4, 5, 6], "timezone": "Asia/Kolkata"}, headers=hr).status_code == 422
-    assert client.put("/api/attendance/settings", json={"weekly_off": [6], "timezone": "Mars/Base"}, headers=hr).status_code == 422
+    assert client.put("/api/attendance/settings", json={"weekly_off": [6], "timezone": "Asia/Kolkata"}, headers=hr).status_code == 403
+    r = client.put("/api/attendance/settings", json={"weekly_off": [5, 6, 6], "timezone": "Asia/Kolkata"}, headers=admin)
+    assert r.json()["weekly_off_names"] == ["Saturday", "Sunday"]
+    assert client.get("/api/attendance/settings", headers=emp).json()["weekly_off"] == [5, 6]
+    assert client.put("/api/attendance/settings", json={"weekly_off": [7], "timezone": "Asia/Kolkata"}, headers=admin).status_code == 422
+    assert client.put("/api/attendance/settings", json={"weekly_off": [0, 1, 2, 3, 4, 5, 6], "timezone": "Asia/Kolkata"}, headers=admin).status_code == 422
+    assert client.put("/api/attendance/settings", json={"weekly_off": [6], "timezone": "Mars/Base"}, headers=admin).status_code == 422
     assert client.get("/api/attendance/settings", headers=H("e9", "employee", "t2")).json()["weekly_off"] == [5, 6]  # another company is unaffected
 
 
@@ -68,11 +72,13 @@ def test_check_in_and_out(client):
     r = client.post("/api/attendance/check-in", headers=e)
     assert r.status_code == 201 and r.json()["status"] == "present" and r.json()["source"] == "check_in" and r.json()["check_in"]
     assert client.post("/api/attendance/check-in", headers=e).status_code == 409
-    out = client.post("/api/attendance/check-out", headers=e)
+    early = client.post("/api/attendance/check-out", headers=e)  # minutes after checking in: needs a note (see test_working_hours.py)
+    assert early.status_code == 422
+    out = client.post("/api/attendance/check-out", json={"note": "Doctor's appointment"}, headers=e)
     assert out.status_code == 200 and out.json()["check_out"]
-    assert out.json()["status"] == "half_day"  # checked out within minutes: fewer than the half day hours
+    assert out.json()["status"] == "present" and out.json()["checkout_note"] == "Doctor's appointment"  # no automatic half day
     assert client.post("/api/attendance/check-out", headers=e).status_code == 409
-    assert client.get("/api/attendance/today", headers=e).json()["record"]["status"] == "half_day"
+    assert client.get("/api/attendance/today", headers=e).json()["record"]["status"] == "present"
 
 
 def test_check_out_needs_a_check_in(client):
@@ -157,7 +163,7 @@ def test_working_days_start_at_the_joining_date(client):
 def test_the_work_week_changes_the_working_days(client):
     hr = H("hr1", "hr_admin")
     emp = add_employee(client, hr, "a@example.test")
-    client.put("/api/attendance/settings", json={"weekly_off": [6], "timezone": "Asia/Kolkata"}, headers=hr)  # six day week
+    client.put("/api/attendance/settings", json={"weekly_off": [6], "timezone": "Asia/Kolkata"}, headers=H("ad1", "admin"))  # six day week
     row = next(r for r in client.get("/api/attendance/summary?month=2026-03", headers=hr).json()["rows"] if r["member_id"] == emp["id"])
     assert row["working_days"] == 26  # 31 days less 5 Sundays
 

@@ -1,13 +1,13 @@
 """Attendance: a check-in button for the person themselves, manual marking by HR, the company work week, and monthly views.
 
 A day with no record is "not marked". The monthly summary counts those separately from "absent" (which someone recorded), so payroll can decide
-how to treat them. Half a day is recorded as such, either automatically when someone checks out after fewer than HALF_DAY_HOURS, or by HR."""
+how to treat them. A half day is recorded only by HR (checking out early does not make one: it needs a note, see app/hours.py for the hours rules)."""
 
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,20 +15,37 @@ from sqlalchemy.orm import Session
 from aadi_org.service import OrgService
 from app import db as database
 from app.auth import CurrentUser, current_user, require_cap
-from app.models import ATTENDANCE_STATUSES, AttendanceRecord, AttendanceSettings, EmployeeProfile
+from app.hours import get_hours, validate_hours, worked_minutes
+from app.models import ATTENDANCE_STATUSES, AttendanceBreak, AttendanceRecord, AttendanceSettings, EmployeeProfile
 from app.leaveutil import approved_leave_by_day
 from app.org import CATALOG, M
 from app.workcalendar import day_kind, employed_on, get_settings, holidays_between, month_bounds, today_in, visible_ids, zone
 
 router = APIRouter(tags=["attendance"])
 
-HALF_DAY_HOURS = 4
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 class SettingsIn(BaseModel):
     weekly_off: list[int]
     timezone: str
+    work_start: str | None = None   # HH:MM; left as it is when not sent
+    work_end: str | None = None
+    lunch_minutes: int | None = None
+
+
+class CheckOutIn(BaseModel):
+    note: str = Field("", max_length=300)
+
+
+class BreakIn(BaseModel):
+    start: str          # HH:MM today, company time zone
+    end: str
+    note: str = Field("", max_length=200)
+
+
+class BreakStartIn(BaseModel):
+    note: str = Field("", max_length=200)
 
 
 class MarkIn(BaseModel):
@@ -45,7 +62,8 @@ def _hhmm(dt: datetime | None, tz) -> str | None:
 def _record_out(r: AttendanceRecord | None, tz) -> dict | None:
     if r is None:
         return None
-    return {"status": r.status, "check_in": _hhmm(r.check_in_at, tz), "check_out": _hhmm(r.check_out_at, tz), "source": r.source, "note": r.note, "marked_by": r.marked_by}
+    return {"status": r.status, "check_in": _hhmm(r.check_in_at, tz), "check_out": _hhmm(r.check_out_at, tz), "source": r.source, "note": r.note, "marked_by": r.marked_by,
+            "checkout_note": r.checkout_note}
 
 
 def _parse_time(value: str | None, work_date: date, tz) -> datetime | None:
@@ -82,39 +100,74 @@ def _record(db: Session, tenant: str, member_id: str, d: date) -> AttendanceReco
 
 # ---- the company work week -------------------------------------------------------------------------------------------
 
+def _settings_out(db: Session, user: CurrentUser) -> dict:
+    off, tz = get_settings(db, user.tenant_id)
+    h = get_hours(db, user.tenant_id)
+    return {"weekly_off": sorted(off), "weekly_off_names": [WEEKDAYS[i] for i in sorted(off)], "timezone": tz, "work_start": h.start, "work_end": h.end,
+            "lunch_minutes": h.lunch_minutes, "required_minutes": h.required_minutes, "target_minutes": h.target_minutes, "can_edit": user.can("settings.manage")}
+
+
 @router.get("/attendance/settings")
 def get_work_week(user: CurrentUser = Depends(current_user), db: Session = Depends(database.get_db)):
-    off, tz = get_settings(db, user.tenant_id)
-    return {"weekly_off": sorted(off), "weekly_off_names": [WEEKDAYS[i] for i in sorted(off)], "timezone": tz}
+    return _settings_out(db, user)
 
 
 @router.put("/attendance/settings")
-def set_work_week(b: SettingsIn, user: CurrentUser = Depends(require_cap("attendance.manage")), db: Session = Depends(database.get_db)):
+def set_work_week(b: SettingsIn, user: CurrentUser = Depends(require_cap("settings.manage")), db: Session = Depends(database.get_db)):
+    """Only the company's administrator changes the work week and the working hours."""
     off = sorted(set(b.weekly_off))
     if any(not 0 <= d <= 6 for d in off):
         raise HTTPException(422, "Weekdays are numbered 0 (Monday) to 6 (Sunday).")
     if len(off) >= 7:
         raise HTTPException(422, "At least one day of the week must be a working day.")
     zone(b.timezone)
+    current = get_hours(db, user.tenant_id)
+    hours = validate_hours(b.work_start or current.start, b.work_end or current.end, current.lunch_minutes if b.lunch_minutes is None else b.lunch_minutes)
     row = db.scalar(select(AttendanceSettings).where(AttendanceSettings.tenant_id == user.tenant_id))
     if row is None:
         row = AttendanceSettings(tenant_id=user.tenant_id)
         db.add(row)
     row.weekly_off, row.timezone = ",".join(str(d) for d in off), b.timezone
+    row.work_start, row.work_end, row.lunch_minutes = hours.start, hours.end, hours.lunch_minutes
     db.flush()
-    _svc(db).audit(user.tenant_id, user.email or user.user_id, "attendance.settings_changed", "attendance_settings", row.id, weekly_off=off, timezone=b.timezone)
+    _svc(db).audit(user.tenant_id, user.email or user.user_id, "attendance.settings_changed", "attendance_settings", row.id, weekly_off=off, timezone=b.timezone,
+                   work_start=hours.start, work_end=hours.end, lunch_minutes=hours.lunch_minutes)
     db.commit()
-    return {"weekly_off": off, "weekly_off_names": [WEEKDAYS[i] for i in off], "timezone": b.timezone}
+    return _settings_out(db, user)
 
 
 # ---- the check-in button ---------------------------------------------------------------------------------------------
 
-@router.get("/attendance/today")
-def today(user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+def _breaks(db: Session, tenant: str, member_id: str, first: date, last: date) -> dict[date, list[AttendanceBreak]]:
+    out: dict[date, list[AttendanceBreak]] = {}
+    for b in db.scalars(select(AttendanceBreak).where(AttendanceBreak.tenant_id == tenant, AttendanceBreak.member_id == member_id, AttendanceBreak.work_date >= first,
+                                                      AttendanceBreak.work_date <= last).order_by(AttendanceBreak.start_at)).all():
+        out.setdefault(b.work_date, []).append(b)
+    return out
+
+
+def _break_out(b: AttendanceBreak, tz) -> dict:
+    return {"id": b.id, "start": _hhmm(b.start_at, tz), "end": _hhmm(b.end_at, tz), "note": b.note, "open": b.end_at is None}
+
+
+def _today_view(db: Session, user: CurrentUser) -> dict:
     off, tzname = get_settings(db, user.tenant_id)
     tz, d = zone(tzname), today_in(tzname)
     hol = holidays_between(db, user.tenant_id, d, d)
-    return {"date": d.isoformat(), "kind": day_kind(d, off, hol), "holiday_name": hol.get(d), "record": _record_out(_record(db, user.tenant_id, user.member_id, d), tz)}
+    r = _record(db, user.tenant_id, user.member_id, d)
+    brks = _breaks(db, user.tenant_id, user.member_id, d, d).get(d, [])
+    now = datetime.now(timezone.utc)
+    hours = get_hours(db, user.tenant_id)
+    return {"date": d.isoformat(), "kind": day_kind(d, off, hol), "holiday_name": hol.get(d), "record": _record_out(r, tz),
+            "check_in_at": r.check_in_at.isoformat() if r and r.check_in_at else None, "check_out_at": r.check_out_at.isoformat() if r and r.check_out_at else None,
+            "now": now.isoformat(), "breaks": [_break_out(b, tz) for b in brks], "open_break": any(b.end_at is None for b in brks),
+            "required_minutes": hours.required_minutes, "target_minutes": hours.target_minutes, "work_start": hours.start, "work_end": hours.end,
+            "worked_minutes": worked_minutes(r.check_in_at, r.check_out_at, brks, now) if r else None}
+
+
+@router.get("/attendance/today")
+def today(user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+    return _today_view(db, user)
 
 
 @router.post("/attendance/check-in", status_code=201)
@@ -135,31 +188,108 @@ def check_in(user: CurrentUser = Depends(require_cap("attendance.checkin")), db:
     return _record_out(r, tz)
 
 
+def _checked_in_today(db: Session, user: CurrentUser, tzname: str) -> tuple[AttendanceRecord, date]:
+    d = today_in(tzname)
+    r = _record(db, user.tenant_id, user.member_id, d)
+    if r is None or r.check_in_at is None:
+        raise HTTPException(409, "You have not checked in today.")
+    if r.check_out_at is not None:
+        raise HTTPException(409, f"You already checked out today at {_hhmm(r.check_out_at, zone(tzname))}.")
+    return r, d
+
+
 @router.post("/attendance/check-out")
-def check_out(user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+def check_out(b: CheckOutIn | None = None, user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+    """Checking out before the full working hours needs a note. It records a normal day: only HR records a half day."""
+    _, tzname = get_settings(db, user.tenant_id)
+    tz = zone(tzname)
+    r, d = _checked_in_today(db, user, tzname)
+    brks = _breaks(db, user.tenant_id, user.member_id, d, d).get(d, [])
+    if any(x.end_at is None for x in brks):
+        raise HTTPException(409, "End your break before you check out.")
+    now = datetime.now(timezone.utc)
+    hours = get_hours(db, user.tenant_id)
+    worked = worked_minutes(r.check_in_at, None, brks, now) or 0
+    note = (b.note if b else "").strip()
+    if worked < hours.required_minutes:
+        if not note:
+            raise HTTPException(422, f"You are leaving before the full working hours ({hours.required_minutes // 60} h {hours.required_minutes % 60:02d} min, "
+                                     f"you have worked {worked // 60} h {worked % 60:02d} min). Enter a note to check out early.")
+        r.checkout_note = note[:300]
+    r.check_out_at = now
+    db.commit()
+    return _record_out(r, tz)
+
+
+# ---- short breaks ------------------------------------------------------------------------------------------------------------
+
+@router.post("/attendance/breaks/start", status_code=201)
+def start_break(b: BreakStartIn | None = None, user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+    _, tzname = get_settings(db, user.tenant_id)
+    r, d = _checked_in_today(db, user, tzname)
+    if any(x.end_at is None for x in _breaks(db, user.tenant_id, user.member_id, d, d).get(d, [])):
+        raise HTTPException(409, "You are already on a break. End it first.")
+    row = AttendanceBreak(tenant_id=user.tenant_id, member_id=user.member_id, work_date=d, start_at=datetime.now(timezone.utc), note=(b.note if b else "").strip()[:200])
+    db.add(row)
+    db.commit()
+    return _break_out(row, zone(tzname))
+
+
+@router.post("/attendance/breaks/end")
+def end_break(user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+    _, tzname = get_settings(db, user.tenant_id)
+    _, d = _checked_in_today(db, user, tzname)
+    open_ = [x for x in _breaks(db, user.tenant_id, user.member_id, d, d).get(d, []) if x.end_at is None]
+    if not open_:
+        raise HTTPException(409, "You are not on a break.")
+    open_[0].end_at = datetime.now(timezone.utc)
+    db.commit()
+    return _break_out(open_[0], zone(tzname))
+
+
+@router.post("/attendance/breaks", status_code=201)
+def add_break(b: BreakIn, user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+    """A break the person forgot to start: both times, today, between check-in and now (or check-out), not overlapping another break."""
     _, tzname = get_settings(db, user.tenant_id)
     tz, d = zone(tzname), today_in(tzname)
     r = _record(db, user.tenant_id, user.member_id, d)
     if r is None or r.check_in_at is None:
         raise HTTPException(409, "You have not checked in today.")
-    if r.check_out_at is not None:
-        raise HTTPException(409, f"You already checked out today at {_hhmm(r.check_out_at, tz)}.")
-    r.check_out_at = datetime.now(timezone.utc)
-    if r.check_out_at - r.check_in_at < timedelta(hours=HALF_DAY_HOURS):
-        r.status = "half_day"
+    start, end = _parse_time(b.start, d, tz), _parse_time(b.end, d, tz)
+    if start is None or end is None or end <= start:
+        raise HTTPException(422, "A break needs a start and an end time, and the end must be after the start.")
+    limit = r.check_out_at or datetime.now(timezone.utc)
+    if start < r.check_in_at or end > limit:
+        raise HTTPException(422, "A break must be between your check-in and now (or your check-out).")
+    for x in _breaks(db, user.tenant_id, user.member_id, d, d).get(d, []):
+        if start < (x.end_at or limit) and end > x.start_at:
+            raise HTTPException(409, "This break overlaps another break.")
+    row = AttendanceBreak(tenant_id=user.tenant_id, member_id=user.member_id, work_date=d, start_at=start, end_at=end, note=b.note.strip()[:200])
+    db.add(row)
     db.commit()
-    return _record_out(r, tz)
+    return _break_out(row, tz)
+
+
+@router.delete("/attendance/breaks/{break_id}", status_code=204)
+def delete_break(break_id: str, user: CurrentUser = Depends(require_cap("attendance.checkin")), db: Session = Depends(database.get_db)):
+    """A person removes a break they recorded by mistake, on the same day."""
+    _, tzname = get_settings(db, user.tenant_id)
+    row = db.scalar(select(AttendanceBreak).where(AttendanceBreak.tenant_id == user.tenant_id, AttendanceBreak.id == break_id, AttendanceBreak.member_id == user.member_id))
+    if row is None:
+        raise HTTPException(404, "Break not found.")
+    if row.work_date != today_in(tzname):
+        raise HTTPException(409, "Only today's breaks can be removed.")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
 
 
 # ---- viewing -------------------------------------------------------------------------------------------------------------
 
-@router.get("/attendance")
-def month_for_person(month: str = "", member_id: str = "", user: CurrentUser = Depends(require_cap("attendance.view")), db: Session = Depends(database.get_db)):
-    """One person's month, day by day. Defaults to the signed-in person and the current month."""
+def _person_days(db: Session, user: CurrentUser, member_id: str, first: date, last: date) -> dict:
+    """One person's days from first to last, for the month and week views. Hours are known for a finished day (checked in and out) and for today."""
     off, tzname = get_settings(db, user.tenant_id)
     tz, current = zone(tzname), today_in(tzname)
-    first, last = month_bounds(month or current.strftime("%Y-%m"))
-    member_id = member_id or user.member_id
     visible = visible_ids(db, user, "attendance.view")
     if visible is not None and member_id not in visible:
         raise HTTPException(403, "Your role does not allow you to see this person's attendance.")
@@ -167,16 +297,45 @@ def month_for_person(month: str = "", member_id: str = "", user: CurrentUser = D
     hol = holidays_between(db, user.tenant_id, first, last)
     recs = {r.work_date: r for r in db.scalars(select(AttendanceRecord).where(AttendanceRecord.tenant_id == user.tenant_id, AttendanceRecord.member_id == member_id,
                                                                             AttendanceRecord.work_date >= first, AttendanceRecord.work_date <= last)).all()}
+    brks = _breaks(db, user.tenant_id, member_id, first, last)
     profile = _profile(db, user.tenant_id, member_id)
     leave = approved_leave_by_day(db, user.tenant_id, first, last, off, hol, {member_id}).get(member_id, {})
+    now = datetime.now(timezone.utc)
     days = []
     d = first
     while d <= last:
+        r = recs.get(d)
+        day_breaks = brks.get(d, [])
+        known = r is not None and r.check_in_at is not None and (r.check_out_at is not None or d == current)
         days.append({"date": d.isoformat(), "weekday": WEEKDAYS[d.weekday()], "kind": day_kind(d, off, hol), "holiday_name": hol.get(d),
-                     "employed": _employed_on(profile, d), "record": _record_out(recs.get(d), tz),
+                     "employed": _employed_on(profile, d), "record": _record_out(r, tz),
+                     "worked_minutes": worked_minutes(r.check_in_at, r.check_out_at, day_breaks, now) if known else None,
+                     "break_minutes": int(sum(((b.end_at or now) - b.start_at).total_seconds() for b in day_breaks) // 60),
+                     "breaks": [_break_out(b, tz) for b in day_breaks],
                      "leave": {"fraction": leave[d][0], "paid": leave[d][1], "type": leave[d][2]} if d in leave else None})
         d += timedelta(days=1)
-    return {"month": first.strftime("%Y-%m"), "today": current.isoformat(), "member": {"id": member.id, "name": member.name or member.email, "email": member.email}, "days": days}
+    return {"today": current.isoformat(), "member": {"id": member.id, "name": member.name or member.email, "email": member.email}, "days": days}
+
+
+@router.get("/attendance")
+def month_for_person(month: str = "", member_id: str = "", user: CurrentUser = Depends(require_cap("attendance.view")), db: Session = Depends(database.get_db)):
+    """One person's month, day by day. Defaults to the signed-in person and the current month."""
+    _, tzname = get_settings(db, user.tenant_id)
+    first, last = month_bounds(month or today_in(tzname).strftime("%Y-%m"))
+    return {"month": first.strftime("%Y-%m"), **_person_days(db, user, member_id or user.member_id, first, last)}
+
+
+@router.get("/attendance/week")
+def week_for_person(date_: str = Query("", alias="date"), member_id: str = "", user: CurrentUser = Depends(require_cap("attendance.view")), db: Session = Depends(database.get_db)):
+    """The Monday-to-Sunday week that contains `date` (default today). A date in the future is refused; the days after today in the current week are listed empty."""
+    _, tzname = get_settings(db, user.tenant_id)
+    current = today_in(tzname)
+    day = _day_or_422(date_) if date_ else current
+    if day > current:
+        raise HTTPException(422, "Future dates cannot be selected.")
+    first = day - timedelta(days=day.weekday())
+    last = first + timedelta(days=6)
+    return {"week_start": first.isoformat(), "week_end": last.isoformat(), "can_go_next": last < current, **_person_days(db, user, member_id or user.member_id, first, last)}
 
 
 @router.get("/attendance/summary")

@@ -18,7 +18,10 @@ EMPLOYMENT_TYPES = ("full_time", "part_time", "contract", "intern")
 ATTENDANCE_STATUSES = ("present", "half_day", "absent")
 LEAVE_STATUSES = ("pending", "approved", "rejected", "cancelled")
 DEFAULT_PAID_LEAVE_DAYS = 18
-DEFAULT_WEEKLY_OFF = "5,6"  # Saturday and Sunday (Monday is 0)
+DEFAULT_WEEKLY_OFF = "6"  # Sunday (Monday is 0): the work week is Monday to Saturday
+DEFAULT_WORK_START = "09:00"
+DEFAULT_WORK_END = "19:00"
+DEFAULT_LUNCH_MINUTES = 60  # the standard lunch and tea time: not recorded, taken off the target hours
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 
 
@@ -90,6 +93,9 @@ class AttendanceSettings(Tenanted, Base):
     weekly_off: Mapped[str] = mapped_column(String(20), default=DEFAULT_WEEKLY_OFF)
     timezone: Mapped[str] = mapped_column(String(60), default=DEFAULT_TIMEZONE)
     company_name: Mapped[str] = mapped_column(String(120), default="")  # printed on payslips
+    work_start: Mapped[str] = mapped_column(String(5), default=DEFAULT_WORK_START)  # HH:MM in the company's time zone
+    work_end: Mapped[str] = mapped_column(String(5), default=DEFAULT_WORK_END)
+    lunch_minutes: Mapped[int] = mapped_column(Integer, default=DEFAULT_LUNCH_MINUTES)
 
 
 class AttendanceRecord(Tenanted, Base):
@@ -106,6 +112,19 @@ class AttendanceRecord(Tenanted, Base):
     source: Mapped[str] = mapped_column(String(12), default="manual")  # check_in (the button) or manual (marked by HR)
     note: Mapped[str] = mapped_column(String(300), default="")
     marked_by: Mapped[str] = mapped_column(String(200), default="")
+    checkout_note: Mapped[str] = mapped_column(String(300), default="")  # why the person left before the full working hours
+
+
+class AttendanceBreak(Tenanted, Base):
+    """A short break during the working day (start, end, note). An open break has no end yet. Break time is taken off the hours worked."""
+
+    __tablename__ = "attendance_breaks"
+    __table_args__ = (Index("ix_breaks_tenant_member_date", "tenant_id", "member_id", "work_date"),)
+    member_id: Mapped[str] = mapped_column(String(36))
+    work_date: Mapped[date] = mapped_column(Date)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
 
 
 class LeaveType(Tenanted, Base):

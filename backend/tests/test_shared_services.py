@@ -7,6 +7,9 @@ from tests.test_leave import H, ask, next_weekday, paid_id, setup as leave_setup
 from tests.test_payroll import MONTH, _ready, run
 
 
+pytestmark = pytest.mark.usefixtures("five_day_week")
+
+
 class FakeSvc:
     email_enabled = document_enabled = True
 

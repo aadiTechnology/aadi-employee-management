@@ -8,9 +8,11 @@ import HolidaysPage from "./Holidays";
 import LeavePage from "./Leave";
 import PayrollPage from "./Payroll";
 import Notices from "./Notices";
+import ProfilePage from "./Profile";
+import DashboardPage from "./Dashboard";
 import AppearancePage from "./Appearance";
 
-type Page = "appearance" | "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people";
+type Page = "appearance" | "dashboard" | "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people" | "profile";
 
 function Errors({ message }: { message: string }) {
   return message ? <Alert severity="error">{message}</Alert> : null;
@@ -152,7 +154,9 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [reason, setReason] = useState("");
   const [signedIn, setSignedIn] = useState(false); // signed in at Aadi but refused here: there must still be a way out
-  const [page, setPage] = useState<Page>("employees");
+  const [page, setPage] = useState<Page | null>(null);
+  const [employee, setEmployee] = useState<Employee | null>(null);
+  const [profileFailed, setProfileFailed] = useState(false);
   const [tenantUi, setTenantUi] = useState<UiConfig>({});
   const [canStyle, setCanStyle] = useState(false);
   useEffect(() => {
@@ -162,39 +166,52 @@ export default function App() {
     });
   }, []);
   useEffect(() => {
+    if (me) api.employee(me.member_id).then(setEmployee).catch(() => setProfileFailed(true));
+  }, [me]);
+  useEffect(() => {
     if (me) api.uiConfig().then((r) => { setTenantUi(r.config); setCanStyle(r.can_edit); }).catch(() => undefined); // the platform look is the safe fallback
   }, [me]);
   const { config } = resolve({ tenant: tenantUi });
   if (!me) return <AadiProvider config={config}>{reason ? <SignedOut reason={reason} signedIn={signedIn} /> : <main style={{ padding: 24 }}><p>Loading...</p></main>}</AadiProvider>;
+  if (!employee && !profileFailed) return <AadiProvider config={config}><main style={{ padding: 24 }}><p>Loading...</p></main></AadiProvider>;
+  // The Employee role sees a short menu: Employees, Payroll and Designations are for HR, payroll and administrators (the server still decides what anyone may do).
+  const plainEmployee = employee?.role === "employee";
+  const hasDashboard = me.caps.some((c) => c.startsWith("attendance.view"));
+  const current: Page = page ?? (hasDashboard ? "dashboard" : plainEmployee ? "attendance" : "employees");
+  const firstName = (me.name || me.email).split(/[\s@]/)[0];
   const pages: { id: Page; label: string; show: boolean }[] = [
-    { id: "employees", label: "Employees", show: me.caps.some((c) => c.startsWith("employees.view")) },
+    { id: "dashboard", label: "Dashboard", show: hasDashboard },
+    { id: "employees", label: "Employees", show: !plainEmployee && me.caps.some((c) => c.startsWith("employees.view")) },
     { id: "attendance", label: "Attendance", show: me.caps.some((c) => c.startsWith("attendance.view")) },
     { id: "leave", label: "Leave", show: me.caps.some((c) => c.startsWith("leave.view") || c === "leave.request") },
-    { id: "payroll", label: "Payroll", show: me.caps.some((c) => c.startsWith("payroll.")) },
+    { id: "payroll", label: "Payroll", show: !plainEmployee && me.caps.some((c) => c.startsWith("payroll.")) },
     { id: "holidays", label: "Holidays", show: me.caps.includes("holidays.view") },
-    { id: "designations", label: "Designations", show: true },
+    { id: "designations", label: "Designations", show: !plainEmployee },
     { id: "people", label: "People and roles", show: me.caps.includes("org.users.view") },
     { id: "appearance", label: "Appearance", show: me.caps.includes("settings.manage") },
   ];
   const visible = pages.filter((p) => p.show);
   return (
     <AadiProvider config={config}>
-      <AppShell nav={visible.map((p) => ({ key: p.id, label: p.label }))} current={page} onNavigate={(k) => setPage(k as Page)} userLabel={me.name || me.email}
-        headerActions={<>
-          <Notices onOpen={() => me.caps.some((c) => c.startsWith("leave.view")) && setPage("leave")} />
-          {me.hub_url && <Button variant="text" href={me.hub_url}>Switch product</Button>}
-          <Button variant="text" href="/auth/logout">Sign out</Button>
-        </>}>
+      <AppShell nav={visible.map((p) => ({ key: p.id, label: p.label }))} current={current} onNavigate={(k) => setPage(k as Page)} userLabel={me.name || me.email}
+        variant="light" logoUrl="/aadi-technology-logo.png" showBrandName={!!tenantUi.branding?.name} greetingName={firstName}
+        profile={{ name: me.name || me.email, role: employee?.role_name ?? undefined, email: me.email, items: [
+          { key: "profile", label: "My profile", onSelect: () => setPage("profile") },
+          { key: "logout", label: "Logout", href: "/auth/logout" },
+        ] }}
+        headerActions={<Notices onOpen={() => me.caps.some((c) => c.startsWith("leave.view")) && setPage("leave")} />}>
         <div id="main">
-          {page === "employees" && <EmployeesPage me={me} />}
-          {page === "attendance" && <AttendancePage me={me} />}
-          {page === "leave" && <LeavePage me={me} />}
-          {page === "payroll" && <PayrollPage me={me} />}
-          {page === "holidays" && <HolidaysPage me={me} />}
-          {page === "designations" && <DesignationsPage me={me} />}
+          {current === "profile" && <ProfilePage me={me} employee={employee} failed={profileFailed} onPayslips={me.caps.some((c) => c.startsWith("payroll.view")) ? () => setPage("payroll") : undefined} />}
+          {current === "dashboard" && <DashboardPage />}
+          {current === "employees" && <EmployeesPage me={me} />}
+          {current === "attendance" && <AttendancePage me={me} />}
+          {current === "leave" && <LeavePage me={me} />}
+          {current === "payroll" && <PayrollPage me={me} />}
+          {current === "holidays" && <HolidaysPage me={me} />}
+          {current === "designations" && <DesignationsPage me={me} />}
           {/* People and roles comes from the shared organization kit (aadi-org-kit), which has its own markup and styles. */}
-          {page === "people" && <div className="legacy"><OrgAdmin base="/api" title="People and roles" /></div>}
-          {page === "appearance" && canStyle && <AppearancePage current={tenantUi} onSaved={setTenantUi} />}
+          {current === "people" && <div className="legacy"><OrgAdmin base="/api" title="People and roles" /></div>}
+          {current === "appearance" && canStyle && <AppearancePage current={tenantUi} onSaved={setTenantUi} />}
         </div>
       </AppShell>
     </AadiProvider>

@@ -1,4 +1,5 @@
 """Salary and payroll: how pay is worked out, who may see it, and the payslip."""
+import pytest
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -7,6 +8,9 @@ from app.models import LeaveRequest, LeaveType
 from sqlalchemy import select
 
 MONTH = "2026-03"  # 22 weekdays; 4 March (Wednesday) is made a holiday, so 21 working days. Base 21000 = 1000 a working day.
+
+
+pytestmark = pytest.mark.usefixtures("five_day_week")
 
 
 def H(user, role=None, tenant="t1"):

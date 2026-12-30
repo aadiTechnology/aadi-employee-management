@@ -1,8 +1,12 @@
 """Leave: balances, requests, approval rules, notices, and how approved leave shows in attendance counts."""
+import pytest
 import importlib.util
 from datetime import date, timedelta
 from pathlib import Path
 from tests.conftest import company_db
+
+
+pytestmark = pytest.mark.usefixtures("five_day_week")
 
 
 def H(user, role=None, tenant="t1"):

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Alert as MuiAlert, AppBar, Badge, Box, Button as MuiButton, Card, CardActionArea, CardContent, Checkbox as MuiCheckbox, Chip, CircularProgress, Container, Divider, FormControlLabel, Popover, TableFooter, Dialog, DialogActions, DialogContent,
+  Alert as MuiAlert, AppBar, Avatar, Badge, Box, Menu, Button as MuiButton, Card, CardActionArea, CardContent, Checkbox as MuiCheckbox, Chip, CircularProgress, Container, Divider, FormControlLabel, Popover, TableFooter, Dialog, DialogActions, DialogContent,
   DialogContentText, DialogTitle, Drawer, IconButton, List, ListItemButton, ListItemText, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell,
   TableContainer, TableHead, TablePagination, TableRow, Tabs, TextField as MuiTextField, Toolbar, Typography, useMediaQuery, useTheme,
   type ButtonProps as MuiButtonProps,
@@ -193,20 +193,42 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 }
 
 export interface NavItem { key: string; label: string }
+export interface ProfileMenuItem { key: string; label: string; onSelect?: () => void; href?: string }
+export interface ProfileMenu { name: string; role?: string; email?: string; items: ProfileMenuItem[] }
+
+/** "Good morning", "Good afternoon" or "Good evening" for the hour in `timeZone` (Indian Standard Time unless told otherwise), whatever the device's own clock zone is. */
+export function greetingFor(now: Date = new Date(), timeZone = "Asia/Kolkata"): string {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone }).format(now));
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+}
 const WIDTHS = { standard: "lg", wide: "xl", full: false } as const;
 
 /** The page frame: brand (name and logo from the tenant's branding), navigation, and the content width (layout.contentWidth).
  *  Laptop and tablet landscape: a sidebar, or top tabs when the tenant chose layout.navigationMode "top". Phones and tablet portrait: a menu button that opens a drawer.
  *  Notched phones: the frame keeps clear of the safe areas (add `viewport-fit=cover` to the page's viewport meta tag). */
-export function AppShell({ nav, current, onNavigate, userLabel, headerActions, children }: {
+export function AppShell({ nav, current, onNavigate, userLabel, headerActions, variant = "primary", logoUrl, showBrandName = true, greetingName, profile, children }: {
   nav: NavItem[]; current: string; onNavigate: (key: string) => void; userLabel?: string; headerActions?: ReactNode; children: ReactNode;
+  /** "primary" (default): the bar is painted in the main colour. "light": a white bar with dark text (the logo and avatar read better on it). */
+  variant?: "primary" | "light";
+  /** The platform logo, used when the tenant has not set branding.logoUrl. */
+  logoUrl?: string;
+  /** Set false when the logo already carries the name (the platform logo does), so the name is not repeated beside it. Default true. */
+  showBrandName?: boolean;
+  /** Shows "Good morning, <name>" (Indian Standard Time) in the bar on screens wider than a phone. */
+  greetingName?: string;
+  /** An avatar with the person's name and role; its menu shows the name, the email and the items (for example My profile, Logout). */
+  profile?: ProfileMenu;
 }) {
   const cfg = useAadiConfig();
   const compact = useMediaQuery(useTheme().breakpoints.down("md"));
   const [drawer, setDrawer] = useState(false);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { if (!greetingName) return; const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, [greetingName]);
+  const light = variant === "light";
   const wantsTop = cfg.layout?.navigationMode === "top";
   const brand = cfg.branding?.name ?? "Aadi";
-  const logo = cfg.branding?.logoUrl;
+  const logo = cfg.branding?.logoUrl ?? logoUrl;
   const width = WIDTHS[cfg.layout?.contentWidth ?? "standard"];
   const go = (key: string) => { setDrawer(false); onNavigate(key); };
   const links = (
@@ -221,7 +243,8 @@ export function AppShell({ nav, current, onNavigate, userLabel, headerActions, c
   const inset = { paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" };
   return (
     <Box sx={{ minHeight: "100vh", "@supports (min-height: 100dvh)": { minHeight: "100dvh" }, bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
-      <AppBar position="static" color="primary" elevation={0} sx={{ paddingTop: "env(safe-area-inset-top)", ...inset }}>
+      <AppBar position="static" color={light ? "inherit" : "primary"} elevation={0}
+        sx={{ paddingTop: "env(safe-area-inset-top)", ...inset, ...(light ? { bgcolor: "background.paper", color: "text.primary", borderBottom: 1, borderColor: "divider" } : {}) }}>
         {/* The bar is painted in the main colour, so buttons in it take the bar's text colour; in their own (main) colour they would not be seen. */}
         <Toolbar sx={{ gap: 1, minWidth: 0, "& .MuiButton-root": { color: "inherit", borderColor: "currentColor" } }}>
           {compact && (
@@ -229,10 +252,37 @@ export function AppShell({ nav, current, onNavigate, userLabel, headerActions, c
               <Box component="span" aria-hidden sx={{ fontSize: 24, lineHeight: 1 }}>☰</Box>
             </IconButton>
           )}
-          {logo && <Box component="img" src={logo} alt="" sx={{ height: 32, maxWidth: 120, objectFit: "contain" }} />}
-          <Typography variant="h6" component="div" noWrap sx={{ flexGrow: 1, minWidth: 0 }}>{brand}</Typography>
+          {logo && <Box component="img" src={logo} alt="" sx={{ height: light ? 52 : 32, maxWidth: light ? 160 : 120, objectFit: "contain" }} />}
+          <Typography variant="h6" component="div" noWrap sx={{ flexGrow: 1, minWidth: 0 }}>{showBrandName ? brand : ""}</Typography>
+          {greetingName && (
+            <Typography variant="body1" noWrap data-testid="greeting" sx={{ display: { xs: "none", md: "block" }, fontWeight: 600 }}>
+              {greetingFor(now)}, <Box component="span" sx={{ color: light ? "primary.main" : "inherit" }}>{greetingName}</Box>
+            </Typography>
+          )}
           {headerActions}
-          {userLabel && <Typography variant="body2" noWrap sx={{ display: { xs: "none", sm: "block" }, maxWidth: 200 }}>{userLabel}</Typography>}
+          {!profile && userLabel && <Typography variant="body2" noWrap sx={{ display: { xs: "none", sm: "block" }, maxWidth: 200 }}>{userLabel}</Typography>}
+          {profile && (
+            <>
+              <Box sx={{ display: { xs: "none", sm: "block" }, textAlign: "right", minWidth: 0, maxWidth: 200 }}>
+                <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>{profile.name}</Typography>
+                {profile.role && <Typography variant="caption" noWrap component="div" sx={{ textTransform: "uppercase", letterSpacing: 0.5, opacity: 0.8 }}>{profile.role}</Typography>}
+              </Box>
+              <IconButton aria-label={`Account menu for ${profile.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => setMenu(e.currentTarget)} sx={{ p: 0.5 }}>
+                <Avatar sx={{ width: 36, height: 36, bgcolor: light ? "primary.main" : "secondary.main", color: "#fff", fontSize: 16 }}>{(profile.name.trim()[0] ?? "?").toUpperCase()}</Avatar>
+              </IconButton>
+              <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
+                slotProps={{ paper: { sx: { minWidth: 220, color: "text.primary" } } }}>
+                <Box sx={{ px: 2, py: 1 }}>
+                  <Typography variant="subtitle2" noWrap>{profile.name}</Typography>
+                  {profile.email && <Typography variant="caption" color="text.secondary" noWrap component="div">{profile.email}</Typography>}
+                </Box>
+                <Divider />
+                {profile.items.map((it) => (
+                  <MenuItem key={it.key} {...(it.href ? { component: "a", href: it.href } : {})} onClick={() => { setMenu(null); it.onSelect?.(); }}>{it.label}</MenuItem>
+                ))}
+              </Menu>
+            </>
+          )}
         </Toolbar>
         {!compact && wantsTop && (
           <Tabs value={current} onChange={(_, v) => onNavigate(v)} textColor="inherit" indicatorColor="secondary" variant="scrollable" scrollButtons="auto" aria-label="Main navigation">
@@ -329,15 +379,23 @@ export function PromptDialog({ open, title, label, initialValue = "", submitLabe
 
 export interface NoticeItem { id: string; message: string; time: string; read: boolean }
 /** A notices button with an unread count and a list that opens beneath it (a full-width sheet on phones). */
-export function NoticeMenu({ items, unread, onOpenItem, onMarkAllRead, onOpen, label = "Notices" }: {
+export function NoticeMenu({ items, unread, onOpenItem, onMarkAllRead, onOpen, label = "Notices", bell = false }: {
   items: NoticeItem[]; unread: number; onOpenItem: (item: NoticeItem) => void; onMarkAllRead?: () => void; onOpen?: () => void; label?: string;
+  /** Shows a bell icon button (with the unread count) instead of the word. */
+  bell?: boolean;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
     <>
-      <Button variant="secondary" aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(e) => { setAnchor(e.currentTarget); onOpen?.(); }}>
-        <Badge badgeContent={unread} color="error" max={99} sx={{ "& .MuiBadge-badge": { right: -14 } }}>{label}</Badge>
-      </Button>
+      {bell ? (
+        <IconButton aria-label={unread ? `${label}, ${unread} unread` : label} aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(e) => { setAnchor(e.currentTarget); onOpen?.(); }} color="inherit">
+          <Badge badgeContent={unread} color="error" max={99}><Box component="span" aria-hidden sx={{ fontSize: 22, lineHeight: 1 }}>🔔</Box></Badge>
+        </IconButton>
+      ) : (
+        <Button variant="secondary" aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(e) => { setAnchor(e.currentTarget); onOpen?.(); }}>
+          <Badge badgeContent={unread} color="error" max={99} sx={{ "& .MuiBadge-badge": { right: -14 } }}>{label}</Badge>
+        </Button>
+      )}
       <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{ paper: { role: "dialog", "aria-label": label, sx: { width: "min(360px, 94vw)", maxHeight: "70vh" } } }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 2, pt: 1.5 }}>

@@ -18,15 +18,37 @@ export const EMPLOYMENT_TYPES: { value: string; label: string }[] = [
 ];
 
 export interface Holiday { id: string; date: string; name: string; weekday: string }
-export interface DayRecord { status: string; check_in: string | null; check_out: string | null; source: string; note: string; marked_by: string }
-export interface Today { date: string; kind: string; holiday_name: string | null; record: DayRecord | null }
+export interface DayRecord { status: string; check_in: string | null; check_out: string | null; source: string; note: string; marked_by: string; checkout_note: string }
+export interface Break { id: string; start: string | null; end: string | null; note: string; open: boolean }
+export interface Today {
+  date: string; kind: string; holiday_name: string | null; record: DayRecord | null; check_in_at: string | null; check_out_at: string | null; now: string;
+  breaks: Break[]; open_break: boolean; required_minutes: number; target_minutes: number; work_start: string; work_end: string; worked_minutes: number | null;
+}
 export interface LeaveInfo { fraction: number; paid: boolean; type: string }
-export interface Day { date: string; weekday: string; kind: string; holiday_name: string | null; employed: boolean; record: DayRecord | null; leave: LeaveInfo | null }
+export interface Day {
+  date: string; weekday: string; kind: string; holiday_name: string | null; employed: boolean; record: DayRecord | null; leave: LeaveInfo | null;
+  worked_minutes: number | null; break_minutes: number; breaks: Break[];
+}
 export interface MonthView { month: string; today: string; member: { id: string; name: string; email: string }; days: Day[] }
 export interface SummaryRow {
   member_id: string; name: string; email: string; employee_code: string; working_days: number; present: number; half_day: number; absent: number; leave_paid: number; leave_unpaid: number; unmarked: number; payable_days: number;
 }
-export interface WorkWeek { weekly_off: number[]; weekly_off_names: string[]; timezone: string }
+export interface WeekView { week_start: string; week_end: string; can_go_next: boolean; today: string; member: { id: string; name: string; email: string }; days: Day[] }
+export interface HoursPeriod {
+  start: string; end: string; target_minutes: number; target_to_date_minutes: number; actual_minutes: number; balance_minutes: number;
+  working_days: number; holiday_days: number; leave_days: number; weekly_off_days: number; missing_checkout_days: number;
+}
+export interface HoursDashboard {
+  as_of: string; today: string; member: { id: string; name: string };
+  hours: { required_minutes: number; target_minutes: number; lunch_minutes: number; work_start: string; work_end: string };
+  week: HoursPeriod; month: HoursPeriod;
+}
+export interface WorkWeek {
+  weekly_off: number[]; weekly_off_names: string[]; timezone: string; work_start: string; work_end: string; lunch_minutes: number;
+  required_minutes: number; target_minutes: number; can_edit: boolean;
+}
+export const signedMinutesText = (m: number) => `${m < 0 ? "-" : m > 0 ? "+" : ""}${minutesText(Math.abs(m))}`;
+export const minutesText = (m: number | null | undefined) => (m == null ? "" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
 
 export interface LeaveType { id: string; name: string; paid: boolean; yearly_days: number | null; active: boolean; accrual: string; calendar_days: boolean; max_events: number; event_months: number }
 export interface Balance { leave_type_id: string; name: string; paid: boolean; yearly_days: number | null; used: number; pending: number; available: number | null; accrual: string; earned: number | null; events_left: number | null }
@@ -74,6 +96,7 @@ export const api = {
   saveUiConfig: (config: unknown) => call<UiConfigResponse>("PUT", "/ui-config", { config }),
   resetUiConfig: () => call<void>("DELETE", "/ui-config"),
   me: () => call<Me>("GET", "/me"),
+  employee: (id: string) => call<Employee>("GET", `/employees/${id}`),
   employees: (q = "") => call<{ employees: Employee[] }>("GET", `/employees${q ? `?q=${encodeURIComponent(q)}` : ""}`).then((r) => r.employees),
   addEmployee: (b: Record<string, unknown>) => call<Employee>("POST", "/employees", b),
   updateEmployee: (id: string, b: Record<string, unknown>) => call<Employee>("PATCH", `/employees/${id}`, b),
@@ -85,10 +108,16 @@ export const api = {
   updateHoliday: (id: string, b: Record<string, unknown>) => call<Holiday>("PATCH", `/holidays/${id}`, b),
   deleteHoliday: (id: string) => call<void>("DELETE", `/holidays/${id}`),
   workWeek: () => call<WorkWeek>("GET", "/attendance/settings"),
-  setWorkWeek: (weekly_off: number[], timezone: string) => call<WorkWeek>("PUT", "/attendance/settings", { weekly_off, timezone }),
+  setWorkWeek: (b: { weekly_off: number[]; timezone: string; work_start: string; work_end: string; lunch_minutes: number }) => call<WorkWeek>("PUT", "/attendance/settings", b),
   today: () => call<Today>("GET", "/attendance/today"),
   checkIn: () => call<DayRecord>("POST", "/attendance/check-in"),
-  checkOut: () => call<DayRecord>("POST", "/attendance/check-out"),
+  checkOut: (note = "") => call<DayRecord>("POST", "/attendance/check-out", { note }),
+  startBreak: (note = "") => call<Break>("POST", "/attendance/breaks/start", { note }),
+  endBreak: () => call<Break>("POST", "/attendance/breaks/end"),
+  addBreak: (b: { start: string; end: string; note: string }) => call<Break>("POST", "/attendance/breaks", b),
+  deleteBreak: (id: string) => call<void>("DELETE", `/attendance/breaks/${id}`),
+  hoursDashboard: (date = "") => call<HoursDashboard>("GET", `/dashboard/hours${date ? `?date=${date}` : ""}`),
+  attendanceWeek: (date: string, memberId = "") => call<WeekView>("GET", `/attendance/week?date=${date}${memberId ? `&member_id=${memberId}` : ""}`),
   attendanceMonth: (month: string, memberId: string) => call<MonthView>("GET", `/attendance?month=${month}&member_id=${memberId}`),
   attendanceSummary: (month: string) => call<{ month: string; holidays_on_working_days: number; rows: SummaryRow[] }>("GET", `/attendance/summary?month=${month}`),
   markAttendance: (memberId: string, date: string, b: Record<string, unknown>) => call<DayRecord>("PUT", `/attendance/${memberId}/${date}`, b),

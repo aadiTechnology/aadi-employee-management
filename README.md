@@ -32,8 +32,8 @@ In the `aadi-org-kit` repository: `python tools/vendor.py install --backend <her
 ## Holidays and attendance (Sprint 2)
 
 - **Holidays**: a list per company and year (Holidays screen). A holiday is not a working day.
-- **Work week**: Saturday and Sunday are off by default; HR can change the weekly off days and the time zone (default Asia/Kolkata), which decides what "today" is.
-- **Attendance**: each person has Check in and Check out buttons. Checking out less than 4 hours after checking in records a half day. HR can mark or correct any day, with times and a note, and clear it. A day with no record is "not marked", counted separately from "absent".
+- **Work week**: Sunday is off by default (Monday to Saturday are working days); the company administrator can change the weekly off days and the time zone (default Asia/Kolkata), which decides what "today" is.
+- **Attendance**: each person has Check in and Check out buttons. HR can mark or correct any day, with times and a note, and clear it. A day with no record is "not marked", counted separately from "absent". A half day is recorded only by HR (see Working hours below).
 - **Monthly summary**: working days, present, half days, absent, not marked and payable days (present plus half a day for each half day) for everyone the person may see: all, their team, or only themselves, by role.
 - Capabilities: `holidays.view`, `holidays.manage`, `attendance.view` (all/team/own), `attendance.checkin`, `attendance.manage`. Migration `0003` gives them to the built-in roles of companies that already exist; roles an administrator created are not changed.
 - `python -m app.seed_aadi_test` also adds sample 2026 holidays and last month's attendance for the Aadi-Test people (never on production).
@@ -72,3 +72,18 @@ Every database session is limited to one company twice over: the application gua
 - A request gets its company from the signed-in person (`app/db.py: get_db`). Other code calls `tenancy.scope(db, tenant_id)` before its first query, or `tenancy.unscoped(db)` for the few jobs that must cross companies.
 - A new table with a `tenant_id` needs a revision that calls `tenancy.enable_rls`; `tests/test_tenant_guard.py` fails otherwise.
 - The product must run as an ordinary database login (`employees_app`): a superuser skips row-level security. The tests run that way too.
+
+
+## Working hours, breaks and the week view (release 2)
+
+- **Working hours** (administrator only, Attendance screen): the day starts and ends (default 09:00 to 19:00) and the standard lunch and tea time (default 60 minutes, not recorded). Required time on site = end - start (10 h); the target for the dashboard = that minus lunch and tea (9 h). The rules are written at the top of `backend/app/hours.py`.
+- **Check out**: hours worked = check-out - check-in - recorded breaks. Until that reaches the required time the Check out button needs a note ("reason for leaving early"); the server enforces the same rule. An early check-out is still a normal present day: there is no automatic half day any more. HR can still mark a half day by hand (payroll counts it as half).
+- **Breaks**: Start break / End break (optional note) while checked in, or add a forgotten break (from, to, note) for today; a person can remove their own break the same day. One open break at a time; end it before checking out. Break time is taken off the hours worked.
+- **My week**: Monday to Sunday with Previous week / Next week and a date picker; nothing after today can be chosen (`GET /api/attendance/week`).
+- Migration `0010` adds the working hours, the breaks table (with row-level security) and the early-checkout note, and moves companies still on the old Saturday-and-Sunday default to Monday to Saturday.
+
+## Dashboard: hours against target (release 3)
+
+- **Dashboard** is the first menu entry and the landing page for everyone who can see attendance. It shows the signed-in person's hours worked against the target for the week (Monday to Sunday) and the month that contain the chosen date (today by default; no future date). `GET /api/dashboard/hours?date=&member_id=` (a manager or HR may ask for someone they can see in attendance).
+- **Target** per day = day length less the standard lunch and tea time (9 h by default), on a working day the person was employed. Weekly offs, holidays, full leave days and days outside the joining and exit dates have none; half-day leave halves it. "Target so far" counts up to today; "Target for the week/month" counts the whole period.
+- **Hours worked** per day = check-out - check-in - recorded breaks - the standard lunch and tea time (never below zero); today counts up to now. A day HR marked without times counts as the target (present), half of it (half day) or nothing (absent). A passed day with a check-in and no check-out counts nothing and is reported. Hours worked on a weekly off or holiday count as extra. A day with an attendance record is counted from the record, not as leave. The rules are written at the top of `backend/app/routers/dashboard.py`.

@@ -53,13 +53,23 @@ def database():
 @pytest.fixture(autouse=True)
 def clean(database):
     with database.begin() as c:
-        c.execute(text("TRUNCATE tenant_ui_config, push_devices, payroll_lines, payroll_runs, salary_structures, notifications, leave_requests, leave_types, attendance_records, attendance_settings, holidays, employee_profiles, designations, app_users, org_members, org_roles, org_departments, org_audit CASCADE"))
+        c.execute(text("TRUNCATE attendance_breaks, tenant_ui_config, push_devices, payroll_lines, payroll_runs, salary_structures, notifications, leave_requests, leave_types, attendance_records, attendance_settings, holidays, employee_profiles, designations, app_users, org_members, org_roles, org_departments, org_audit CASCADE"))
 
 
 @pytest.fixture()
 def client():
     with TestClient(create_app(make_settings())) as c:
         yield c
+
+
+@pytest.fixture()
+def five_day_week(monkeypatch):
+    """The company default is a Monday to Saturday week. The leave and payroll tests were written around Saturday and Sunday off, so they ask for that
+    default explicitly (a company without saved settings, and a settings row created without weekly_off)."""
+    from app import models, workcalendar
+
+    monkeypatch.setattr(workcalendar, "DEFAULT_WEEKLY_OFF", "5,6")
+    monkeypatch.setattr(models.AttendanceSettings.__table__.c.weekly_off.default, "arg", "5,6")
 
 
 def as_role(role: str, tenant: str = "t1", user: str = "u-" + "x") -> dict:

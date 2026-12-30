@@ -29,7 +29,7 @@ services:
       - DATABASE_URL=postgresql://employees_app:${APP_DB_PASSWORD}@employees-db:5432/employees
       - MIGRATION_DATABASE_URL=postgresql://employees_owner:${DB_PASSWORD}@employees-db:5432/employees
       - SESSION_SECRET=${SESSION_SECRET}
-      - IDENTITY_ISSUER_URL=${IDENTITY_ISSUER_URL:-https://id.aadiprojecttracker.aaditechnology.com}
+      - IDENTITY_ISSUER_URL=${IDENTITY_ISSUER_URL:-https://login.aaditechnology.com}
       - IDENTITY_ISSUER_ALSO_ACCEPT=${IDENTITY_ISSUER_ALSO_ACCEPT:-}
       - IDENTITY_CLIENT_ID=${IDENTITY_CLIENT_ID:-employees-web}
       - IDENTITY_CLIENT_SECRET=${IDENTITY_CLIENT_SECRET}

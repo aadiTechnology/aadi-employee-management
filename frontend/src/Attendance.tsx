@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Box, LinearProgress, Typography } from "@mui/material";
 import { Alert, Button, ButtonRow, Caption, Checkbox, DataTable, FormGrid, Section, Select, StatusChip, TextField } from "@aadi/web-ui";
 import { api, ApiError, CorrBlock, Correction, Day, DayRecord, MonthView, Me, minutesText, STATUS_LABELS, SummaryRow, Today, WeekView, WEEKDAYS, WorkWeek } from "./api";
 
@@ -6,7 +7,17 @@ const KIND_LABEL: Record<string, string> = { working: "Working day", holiday: "H
 
 const Err = ({ message }: { message: string }) => (message ? <Alert severity="error">{message}</Alert> : null);
 const statusChip = (status: string) => <StatusChip label={STATUS_LABELS[status] ?? status} tone={status === "present" ? "success" : "warning"} />;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** "2026-12-28" as { wd: "Mon", dd: "28", mon: "Dec" } (no time zone maths: the date is the company's calendar date). */
+const parts = (iso: string) => { const d = new Date(`${iso}T00:00:00Z`); return { wd: DAYS[d.getUTCDay()], dd: String(d.getUTCDate()), mon: MONTHS[d.getUTCMonth()] }; };
+const shortDate = (iso: string) => { const p = parts(iso); return `${p.wd} ${p.dd} ${p.mon}`; };
+const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
+const CORR_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = { pending: "warning", approved: "success", rejected: "error", withdrawn: "neutral" };
+const CORR_LABEL: Record<string, string> = { pending: "Correction waiting", approved: "Correction approved", rejected: "Correction not approved", withdrawn: "Correction withdrawn" };
+
+/** Today: what state am I in, how far through the day, and the one thing to do next. */
 function CheckInCard({ onChange }: { onChange: () => void }) {
   const [t, setT] = useState<Today | null>(null);
   const [fetchedAt, setFetchedAt] = useState(Date.now());
@@ -20,49 +31,62 @@ function CheckInCard({ onChange }: { onChange: () => void }) {
   if (!t) return err ? <Err message={err} /> : null;
   const r = t.record;
   const inOffice = !!t.check_in_at && !t.check_out_at;
+  const finished = !!t.check_out_at;
   // The server counted the minutes worked when it answered; until the next answer, a running day adds the minutes since (not while on a break).
   const worked = t.worked_minutes == null ? 0 : t.worked_minutes + (inOffice && !t.open_break ? Math.floor((Date.now() - fetchedAt) / 60000) : 0);
   const early = inOffice && worked < t.required_minutes;
   const canCheckOut = inOffice && !t.open_break && (!early || note.trim() !== "");
   const checkOut = () => act(async () => { await api.checkOut(note.trim()); setNote(""); });
+  const pct = t.required_minutes ? Math.min(100, Math.round((worked / t.required_minutes) * 100)) : 0;
+  const p = parts(t.date);
+  const headline = finished ? `Checked out at ${r?.check_out}` : inOffice ? (t.open_break ? "You are on a break" : `Checked in at ${r?.check_in}`)
+    : r ? `Marked ${STATUS_LABELS[r.status]?.toLowerCase() ?? r.status}${r.source === "manual" ? " by HR" : ""}` : t.kind !== "working" ? (t.holiday_name ?? KIND_LABEL[t.kind]) : "You have not checked in yet";
   return (
-    <Section title={`Today, ${t.date}`} id="checkin-card">
-      <Caption>{KIND_LABEL[t.kind] ?? t.kind}{t.holiday_name ? `: ${t.holiday_name}` : ""} (working hours {t.work_start} to {t.work_end})</Caption>
-      <p id="today-status">
-        {r ? <>{statusChip(r.status)} {r.check_in ? `In ${r.check_in}` : ""}{r.check_out ? `, out ${r.check_out}` : ""}{r.source === "manual" ? " (marked by HR)" : ""}</> : <Caption>You have not checked in today.</Caption>}
-      </p>
-      {r?.check_in && <p id="worked-today"><Caption>Worked {minutesText(worked)} of {minutesText(t.required_minutes)}{t.open_break ? " (on a break)" : ""}{r.checkout_note ? `. Left early: ${r.checkout_note}` : ""}</Caption></p>}
+    <Section title="Today" id="checkin-card" actions={<StatusChip label={t.kind === "working" ? "Working day" : (t.holiday_name ?? KIND_LABEL[t.kind] ?? t.kind)} tone={t.kind === "working" ? "neutral" : "success"} />}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, alignItems: "center" }}>
+        <Box sx={{ minWidth: 72, textAlign: "center", border: 1, borderColor: "divider", borderRadius: 2, py: 1, px: 1.5 }} aria-hidden>
+          <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: 0.5 }}>{p.wd}</Typography>
+          <Typography variant="h4" component="div" sx={{ lineHeight: 1.1 }}>{p.dd}</Typography>
+          <Typography variant="caption" color="text.secondary">{p.mon}</Typography>
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Typography variant="h6" component="p" id="today-status" sx={{ m: 0 }}>{headline}</Typography>
+          <Typography variant="body2" color="text.secondary">{WEEKDAYS[(new Date(`${t.date}T00:00:00Z`).getUTCDay() + 6) % 7]} {p.dd} {p.mon} {t.date.slice(0, 4)} · working hours {t.work_start} to {t.work_end}{r?.checkout_note ? ` · Left early: ${r.checkout_note}` : ""}</Typography>
+          {(inOffice || finished) && (
+            <Box sx={{ mt: 1.5 }} id="worked-today">
+              <LinearProgress variant="determinate" value={pct} aria-label="Hours worked today against the required hours" sx={{ height: 8, borderRadius: 4 }} color={finished && worked < t.required_minutes ? "warning" : "primary"} />
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Worked {minutesText(worked)} of {minutesText(t.required_minutes)}{t.open_break ? " (on a break)" : ""}</Typography>
+            </Box>
+          )}
+        </Box>
+        <ButtonRow>
+          {!r && <Button id="check-in" onClick={() => act(api.checkIn)}>Check in</Button>}
+          {r && !finished && <Button id="check-out" disabled={!canCheckOut} onClick={checkOut}>Check out</Button>}
+        </ButtonRow>
+      </Box>
       {early && <FormGrid min={320}><TextField label="Reason for leaving early (needed to check out before the full hours)" value={note} onChange={setNote} /></FormGrid>}
-      <ButtonRow>
-        <Button id="check-in" disabled={!!r} onClick={() => act(api.checkIn)}>Check in</Button>
-        <Button id="check-out" disabled={!canCheckOut} onClick={checkOut}>Check out</Button>
-      </ButtonRow>
       {inOffice && (
-        <>
-          <h3 style={{ marginBottom: 4 }}>Short breaks</h3>
+        <Box sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: "divider" }}>
           {t.open_break
             ? <ButtonRow><Button id="break-end" variant="secondary" onClick={() => act(api.endBreak)}>End break</Button></ButtonRow>
-            : <FormGrid min={260}><TextField label="Note for the break (optional)" value={breakNote} onChange={setBreakNote} />
+            : <FormGrid min={260}><TextField label="Short break: note (optional)" value={breakNote} onChange={setBreakNote} />
                 <ButtonRow><Button id="break-start" variant="secondary" onClick={() => act(async () => { await api.startBreak(breakNote.trim()); setBreakNote(""); })}>Start break</Button></ButtonRow></FormGrid>}
-        </>
+        </Box>
       )}
       {t.breaks.length > 0 && (
-        <DataTable label="Breaks today" rows={t.breaks} getRowId={(b) => b.id} pageSize={20}
-          columns={[
-            { key: "start", header: "From" }, { key: "end", header: "To", render: (b) => b.end ?? "On break" }, { key: "note", header: "Note" },
-            { key: "x", header: "", render: (b) => (b.open ? null : <Button variant="text" onClick={() => act(() => api.deleteBreak(b.id))}>Remove</Button>) },
-          ]} />
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="subtitle2" component="h3" sx={{ mb: 0.5 }}>Breaks today</Typography>
+          <DataTable label="Breaks today" rows={t.breaks} getRowId={(b) => b.id} pageSize={20}
+            columns={[
+              { key: "start", header: "From" }, { key: "end", header: "To", render: (b) => b.end ?? "On break" }, { key: "note", header: "Note" },
+              { key: "x", header: "", render: (b) => (b.open ? null : <Button variant="text" onClick={() => act(() => api.deleteBreak(b.id))}>Remove</Button>) },
+            ]} />
+        </Box>
       )}
       <Err message={err} />
     </Section>
   );
 }
-
-const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-
-/** My week, Monday to Sunday: previous and next week buttons and a date picker; nothing after today can be chosen. */
-const CORR_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = { pending: "warning", approved: "success", rejected: "error", withdrawn: "neutral" };
-const CORR_LABEL: Record<string, string> = { pending: "Correction waiting", approved: "Correction approved", rejected: "Correction not approved", withdrawn: "Correction withdrawn" };
 
 function CorrectionForm({ day, onDone }: { day: Day; onDone: () => void }) {
   const r = day.record;
@@ -77,7 +101,7 @@ function CorrectionForm({ day, onDone }: { day: Day; onDone: () => void }) {
     try { await api.askCorrection({ date: day.date, check_in: cin, check_out: cout, breaks, reason }); onDone(); } catch (e) { setErr((e as ApiError).message); }
   };
   return (
-    <Section title={`Ask to correct ${day.date} (${day.weekday})`} id="correction-form">
+    <Section title={`Ask to correct ${shortDate(day.date)}`} id="correction-form">
       <Caption>{r ? `The system recorded ${r.check_in ?? "no check-in"} to ${r.check_out ?? "no check-out"}. ` : "The system has no record for this day. "}Your change is sent for approval and the day stays as recorded until it is approved.</Caption>
       <FormGrid min={160}>
         <TextField label="In" type="time" value={cin} onChange={setCin} />
@@ -102,23 +126,43 @@ function CorrectionForm({ day, onDone }: { day: Day; onDone: () => void }) {
   );
 }
 
-const blockRows = (s: CorrBlock, e: CorrBlock) => [
-  { id: "in", label: "Check-in", system: s.exists ? s.check_in ?? "none" : "no record", edited: e.check_in ?? "" },
-  { id: "out", label: "Check-out", system: s.exists ? s.check_out ?? "none" : "no record", edited: e.check_out ?? "" },
-  { id: "brk", label: "Breaks", system: s.breaks.map((b) => `${b.start} to ${b.end ?? "open"}`).join(", ") || "none", edited: e.breaks.map((b) => `${b.start} to ${b.end}`).join(", ") || "none" },
-  { id: "bm", label: "Break time", system: minutesText(s.break_minutes), edited: minutesText(e.break_minutes) },
-  { id: "wk", label: "Hours worked", system: s.worked_minutes == null ? "not known" : minutesText(s.worked_minutes), edited: minutesText(e.worked_minutes) },
-];
+/** The system's version beside the employee's, with the values that changed set in bold on a tinted background. */
+function compareRows(s: CorrBlock, e: CorrBlock) {
+  const brk = (b: CorrBlock["breaks"]) => b.map((x) => `${x.start} to ${x.end ?? "open"}`).join(", ") || "none";
+  const sys = { in: s.exists ? s.check_in ?? "none" : "no record", out: s.exists ? s.check_out ?? "none" : "no record", brk: brk(s.breaks), bm: minutesText(s.break_minutes), wk: s.worked_minutes == null ? "not known" : minutesText(s.worked_minutes) };
+  const ed = { in: e.check_in ?? "", out: e.check_out ?? "", brk: brk(e.breaks), bm: minutesText(e.break_minutes), wk: minutesText(e.worked_minutes) };
+  return [["Check-in", sys.in, ed.in], ["Check-out", sys.out, ed.out], ["Breaks", sys.brk, ed.brk], ["Break time", sys.bm, ed.bm], ["Hours worked", sys.wk, ed.wk]].map(([label, a, b]) => ({ label, a, b, changed: a !== b }));
+}
 
 function CorrectionCard({ c, onDone }: { c: Correction; onDone: () => void }) {
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const act = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); onDone(); } catch (e) { setErr((e as ApiError).message); } };
+  const diff = c.difference_minutes;
   return (
-    <Section title={`${c.member.name}, ${c.date}`}>
-      <DataTable label={`Correction for ${c.member.name} on ${c.date}`} rows={blockRows(c.system, c.edited)} getRowId={(r) => r.id} pageSize={10}
-        columns={[{ key: "label", header: "" }, { key: "system", header: "Captured by the system" }, { key: "edited", header: "Edited by the employee" }]} />
-      <Caption>Reason: {c.reason}{c.difference_minutes != null && c.difference_minutes !== 0 ? `. Difference: ${c.difference_minutes > 0 ? "+" : "-"}${minutesText(Math.abs(c.difference_minutes))}` : ""}</Caption>
+    <Box component="article" aria-label={`Correction for ${c.member.name} on ${c.date}`} sx={{ border: 1, borderColor: "divider", borderRadius: 2, p: 2, mb: 1.5 }}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+        <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>{c.member.name} <Typography component="span" color="text.secondary">· {shortDate(c.date)}</Typography></Typography>
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          {diff != null && diff !== 0 && <StatusChip tone={diff > 0 ? "success" : "warning"} label={`${diff > 0 ? "+" : "-"}${minutesText(Math.abs(diff))}`} />}
+          <StatusChip tone={CORR_TONE[c.status] ?? "neutral"} label={CORR_LABEL[c.status] ?? c.status} />
+        </Box>
+      </Box>
+      <Box role="table" aria-label="System record and employee edit" sx={{ display: "grid", gridTemplateColumns: "minmax(96px, 1fr) 2fr 2fr", rowGap: 0.5, columnGap: 1.5, fontSize: 14 }}>
+        <Box role="row" sx={{ display: "contents" }}>
+          <Box role="columnheader" />
+          <Typography role="columnheader" variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: 0.5 }}>Captured by the system</Typography>
+          <Typography role="columnheader" variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: 0.5 }}>Edited by the employee</Typography>
+        </Box>
+        {compareRows(c.system, c.edited).map((r) => (
+          <Box role="row" key={r.label} sx={{ display: "contents" }}>
+            <Typography role="rowheader" variant="body2" color="text.secondary">{r.label}</Typography>
+            <Typography role="cell" variant="body2">{r.a}</Typography>
+            <Typography role="cell" variant="body2" sx={r.changed ? { fontWeight: 600, bgcolor: "action.selected", borderRadius: 1, px: 0.75 } : undefined}>{r.b}</Typography>
+          </Box>
+        ))}
+      </Box>
+      <Typography variant="body2" sx={{ mt: 1.5 }}><Typography component="span" color="text.secondary">Reason: </Typography>{c.reason}</Typography>
       {c.status !== "pending" && <Caption>{CORR_LABEL[c.status] ?? c.status}{c.decided_by ? ` by ${c.decided_by}` : ""}{c.decision_note ? `: ${c.decision_note}` : ""}</Caption>}
       {c.can_approve && (
         <>
@@ -129,31 +173,68 @@ function CorrectionCard({ c, onDone }: { c: Correction; onDone: () => void }) {
           </ButtonRow>
         </>
       )}
-      {c.can_withdraw && <ButtonRow><Button variant="text" onClick={() => act(() => api.withdrawCorrection(c.id))}>Withdraw</Button></ButtonRow>}
+      {c.can_withdraw && <ButtonRow><Button variant="text" onClick={() => act(() => api.withdrawCorrection(c.id))}>Withdraw request</Button></ButtonRow>}
       <Err message={err} />
-    </Section>
+    </Box>
   );
 }
 
-function CorrectionsSection({ me, refresh, onChange }: { me: Me; refresh: number; onChange: () => void }) {
-  const [rows, setRows] = useState<Correction[]>([]);
-  const [err, setErr] = useState("");
-  const canApprove = me.caps.some((c) => c.startsWith("attendance.approve"));
-  const load = useCallback(() => api.corrections().then((x) => { setRows(x); setErr(""); }).catch((e) => setErr((e as ApiError).message)), []);
-  useEffect(() => { load(); }, [load, refresh]);
-  const done = () => { load(); onChange(); };
-  const toDecide = rows.filter((c) => c.can_approve);
-  const mine = rows.filter((c) => c.member.id === me.member_id).slice(0, 10);
-  if (!err && !toDecide.length && !mine.length) return null;
+/** Corrections waiting for this person to decide. Shown first: it is what an approver came to do. */
+function CorrectionsInbox({ rows, onDone }: { rows: Correction[]; onDone: () => void }) {
+  if (!rows.length) return null;
+  return <Section title={`Corrections waiting for you (${rows.length})`} id="corrections-to-approve">{rows.map((c) => <CorrectionCard key={c.id} c={c} onDone={onDone} />)}</Section>;
+}
+
+function MyCorrections({ rows, onDone }: { rows: Correction[]; onDone: () => void }) {
+  if (!rows.length) return null;
+  return <Section title="My correction requests" id="my-corrections">{rows.map((c) => <CorrectionCard key={c.id} c={c} onDone={onDone} />)}</Section>;
+}
+
+/** One day as a row: the date, what happened, the hours, and (when allowed) the way to ask for a correction. */
+function DayRow({ d, today, onAsk }: { d: Day; today: string; onAsk: (d: Day) => void }) {
+  const p = parts(d.date);
+  const isToday = d.date === today, future = d.date > today;
+  const off = d.kind !== "working" || !!d.leave;
+  const r = d.record;
+  let status: React.ReactNode = null;
+  if (r) status = statusChip(r.status);
+  else if (d.leave) status = <StatusChip tone="success" label={`${d.leave.type}${d.leave.fraction < 1 ? " (half day)" : ""}`} />;
+  else if (d.kind !== "working") status = <StatusChip tone="neutral" label={d.holiday_name ?? KIND_LABEL[d.kind]} />;
+  else if (!d.employed) status = <Caption>Not employed</Caption>;
+  else if (isToday) status = <Caption>Today: not checked in yet</Caption>;
+  else if (!future) status = <StatusChip tone="warning" label="Not marked" />;
+  const notes = [!r?.check_in && r?.source === "manual" ? "Marked by HR" : "", r?.note ? `${r.note}${r.source === "manual" ? " (HR)" : r.source === "corrected" ? " (corrected)" : ""}` : "", r?.checkout_note ? `Left early: ${r.checkout_note}` : ""].filter(Boolean).join(" · ");
+  const corr = d.correction;
+  const action = corr && corr.status === "pending" ? <StatusChip tone={CORR_TONE.pending} label={CORR_LABEL.pending} />
+    : d.can_correct ? <Button variant="text" onClick={() => onAsk(d)}>{corr ? "Ask again" : "Ask to correct"}</Button>
+    : corr ? <StatusChip tone={CORR_TONE[corr.status] ?? "neutral"} label={CORR_LABEL[corr.status] ?? corr.status} /> : null;
   return (
-    <>
-      {canApprove && toDecide.length > 0 && <Section title={`Attendance corrections to approve (${toDecide.length})`} id="corrections-to-approve">{toDecide.map((c) => <CorrectionCard key={c.id} c={c} onDone={done} />)}</Section>}
-      {mine.length > 0 && <Section title="My correction requests" id="my-corrections">{mine.map((c) => <CorrectionCard key={c.id} c={c} onDone={done} />)}</Section>}
-      <Err message={err} />
-    </>
+    <Box component="li" aria-current={isToday ? "date" : undefined}
+      sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2, py: 1.25, px: 1.5, borderBottom: 1, borderColor: "divider", opacity: future ? 0.55 : 1,
+            bgcolor: isToday ? "action.hover" : undefined, borderLeft: 4, borderLeftColor: isToday ? "primary.main" : "transparent" }}>
+      <Box sx={{ width: 52, textAlign: "center", flexShrink: 0 }} aria-label={`${d.weekday} ${d.date}`}>
+        <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: 0.5 }}>{p.wd}</Typography>
+        <Typography variant="h6" component="div" sx={{ lineHeight: 1.1, fontWeight: off ? 400 : 600 }}>{p.dd}</Typography>
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 200 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+          {status}
+          {r?.check_in && <Typography variant="body2">{r.check_in} to {r.check_out ?? "…"}</Typography>}
+        </Box>
+        {(d.worked_minutes != null || d.break_minutes > 0) && (
+          <Typography variant="body2" color="text.secondary">
+            {d.worked_minutes != null ? <><Typography component="span" variant="body2" sx={{ fontWeight: 600, color: "text.primary" }}>{minutesText(d.worked_minutes)}</Typography> worked</> : null}
+            {d.break_minutes > 0 ? `${d.worked_minutes != null ? " · " : ""}${minutesText(d.break_minutes)} in breaks` : ""}
+          </Typography>
+        )}
+        {notes && <Typography variant="caption" color="text.secondary">{notes}</Typography>}
+      </Box>
+      <Box sx={{ ml: "auto" }}>{action}</Box>
+    </Box>
   );
 }
 
+/** My week, Monday to Sunday: previous and next week and a date jump; nothing after today can be chosen. */
 function WeekCard({ refresh, onChange }: { refresh: number; onChange: () => void }) {
   const [asking, setAsking] = useState<Day | null>(null);
   const [w, setW] = useState<WeekView | null>(null);
@@ -162,35 +243,25 @@ function WeekCard({ refresh, onChange }: { refresh: number; onChange: () => void
   const load = useCallback((date: string) => api.attendanceWeek(date).then((x) => { setW(x); setErr(""); }).catch((e) => setErr((e as ApiError).message)), []);
   useEffect(() => { load(pick); }, [load, pick, refresh]);
   const go = (date: string) => setPick(date);
-  const status = (d: Day) => {
-    if (d.record) return statusChip(d.record.status);
-    if (d.leave) return <StatusChip tone="success" label={`${d.leave.type}${d.leave.fraction < 1 ? " (half day)" : ""}`} />;
-    if (d.kind !== "working") return <Caption>{d.holiday_name ?? KIND_LABEL[d.kind]}</Caption>;
-    if (!d.employed) return <Caption>Not employed</Caption>;
-    return w && d.date <= w.today ? <Caption>Not marked</Caption> : "";
-  };
+  const total = w ? w.days.reduce((n, d) => n + (d.worked_minutes ?? 0), 0) : 0;
   return (
-    <Section title="My week" id="week">
+    <Section title="My week" id="week" actions={
       <ButtonRow>
         <Button id="week-prev" variant="secondary" disabled={!w} onClick={() => w && go(addDays(w.week_start, -1))}>Previous week</Button>
         <Button id="week-next" variant="secondary" disabled={!w || !w.can_go_next} onClick={() => w && go(addDays(w.week_end, 1))}>Next week</Button>
-      </ButtonRow>
-      <FormGrid min={200}>
-        <TextField label={w ? `Week of ${w.week_start} to ${w.week_end}: pick a date` : "Pick a date"} type="date" value={pick || w?.today || ""} max={w?.today} onChange={(v) => v && w && v <= w.today && go(v)} />
-      </FormGrid>
+      </ButtonRow>}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+        <Box>
+          <Typography variant="subtitle1" component="p" sx={{ fontWeight: 600, m: 0 }}>{w ? `${shortDate(w.week_start)} to ${shortDate(w.week_end)}` : "Loading…"}</Typography>
+          {w && <Typography variant="body2" color="text.secondary">{total > 0 ? `${minutesText(total)} worked so far this week` : "No hours recorded yet this week"}</Typography>}
+        </Box>
+        <Box sx={{ width: 190 }}><TextField label="Jump to a date" type="date" value={pick || w?.today || ""} max={w?.today} onChange={(v) => v && w && v <= w.today && go(v)} /></Box>
+      </Box>
       <Err message={err} />
       {w && (
-        <DataTable label="Week" rows={w.days} getRowId={(d) => d.date} pageSize={7}
-          columns={[
-            { key: "date", header: "Date" }, { key: "weekday", header: "Day" }, { key: "status", header: "Status", render: status },
-            { key: "in", header: "In", render: (d) => d.record?.check_in ?? "" }, { key: "out", header: "Out", render: (d) => d.record?.check_out ?? "" },
-            { key: "break", header: "Breaks", render: (d) => (d.break_minutes ? minutesText(d.break_minutes) : "") },
-            { key: "worked", header: "Worked", render: (d) => minutesText(d.worked_minutes) },
-            { key: "note", header: "Note", render: (d) => [d.record?.note, d.record?.checkout_note ? `Left early: ${d.record.checkout_note}` : ""].filter(Boolean).join(" / ") },
-            { key: "fix", header: "", render: (d) => (d.correction && d.correction.status === "pending" ? <StatusChip tone={CORR_TONE.pending} label={CORR_LABEL.pending} />
-              : d.can_correct ? <Button variant="text" onClick={() => setAsking(d)}>{d.correction ? `Ask again (${CORR_LABEL[d.correction.status]?.toLowerCase()})` : "Ask to correct"}</Button>
-              : d.correction ? <StatusChip tone={CORR_TONE[d.correction.status] ?? "neutral"} label={CORR_LABEL[d.correction.status] ?? d.correction.status} /> : null) },
-          ]} />
+        <Box component="ul" aria-label="Week" sx={{ listStyle: "none", m: 0, p: 0, borderTop: 1, borderColor: "divider" }}>
+          {w.days.map((d) => <DayRow key={d.date} d={d} today={w.today} onAsk={setAsking} />)}
+        </Box>
       )}
       {asking && <CorrectionForm day={asking} onDone={() => { setAsking(null); load(pick); onChange(); }} />}
     </Section>
@@ -262,6 +333,11 @@ function WorkWeekCard({ onSaved }: { onSaved: () => void }) {
   );
 }
 
+
+const MonthPicker = ({ month, max, onChange }: { month: string; max: string; onChange: (m: string) => void }) => (
+  <Box sx={{ width: 190 }}><TextField label="Month" type="month" value={month} max={max} onChange={(v) => v && onChange(v)} /></Box>
+);
+
 export default function AttendancePage({ me }: { me: Me }) {
   const thisMonth = new Date().toISOString().slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
@@ -270,6 +346,7 @@ export default function AttendancePage({ me }: { me: Me }) {
   const [view, setView] = useState<MonthView | null>(null);
   const [editing, setEditing] = useState<Day | null>(null);
   const [err, setErr] = useState("");
+  const [corrections, setCorrections] = useState<Correction[]>([]);
   const canCheckIn = me.caps.includes("attendance.checkin");
   const canManage = me.caps.includes("attendance.manage");
   const canSetHours = me.caps.includes("settings.manage");
@@ -283,46 +360,49 @@ export default function AttendancePage({ me }: { me: Me }) {
     } catch (e) { setErr((e as ApiError).message); }
   }, [month, memberId]);
   useEffect(() => { load(); }, [load]);
+  const loadCorrections = useCallback(() => api.corrections().then(setCorrections).catch(() => setCorrections([])), []);
+  useEffect(() => { loadCorrections(); }, [loadCorrections, reloaded]);
+  const changed = () => { load(); loadCorrections(); setReloaded((n) => n + 1); };
   const dayCell = (d: Day) => {
     if (!view) return "";
     if (d.record) return statusChip(d.record.status);
     if (d.leave) return <StatusChip tone="success" label={`${d.leave.type}${d.leave.fraction < 1 ? " (half day)" : ""}`} />;
     if (d.kind !== "working") return <Caption>{d.holiday_name ?? KIND_LABEL[d.kind]}</Caption>;
     if (!d.employed) return <Caption>Not employed</Caption>;
-    return d.date <= view.today ? <Caption>Not marked</Caption> : "";
+    return d.date <= view.today ? <StatusChip tone="warning" label="Not marked" /> : "";
   };
+  const toDecide = corrections.filter((c) => c.can_approve);
+  const mine = corrections.filter((c) => c.member.id === me.member_id).slice(0, 10);
   return (
     <>
-      {canCheckIn && <CheckInCard onChange={() => { load(); setReloaded((n) => n + 1); }} />}
-      <WeekCard refresh={reloaded} onChange={() => setReloaded((n) => n + 1)} />
-      <CorrectionsSection me={me} refresh={reloaded} onChange={() => { load(); setReloaded((n) => n + 1); }} />
-      {showMonth && (
-        <Section title="Month">
-          <FormGrid min={200}><TextField label="Month" type="month" value={month} max={thisMonth} onChange={(v) => v && setMonth(v)} /></FormGrid>
-          <Err message={err} />
-        </Section>
-      )}
+      <CorrectionsInbox rows={toDecide} onDone={changed} />
+      {canCheckIn && <CheckInCard onChange={changed} />}
+      <WeekCard refresh={reloaded} onChange={changed} />
+      <MyCorrections rows={mine} onDone={changed} />
       {summary.length > 1 && (
-        <Section title={`Attendance for ${month}`} id="summary">
+        <Section title="Team attendance" id="summary" actions={<MonthPicker month={month} max={thisMonth} onChange={setMonth} />}>
+          <Err message={err} />
           <DataTable label="Attendance summary" rows={summary} getRowId={(r) => r.member_id} onRowClick={(r) => { setEditing(null); setMemberId(r.member_id); }} pageSize={50}
             columns={[
-              { key: "employee_code", header: "ID" }, { key: "name", header: "Name" }, { key: "working_days", header: "Working days" }, { key: "present", header: "Present" },
-              { key: "half_day", header: "Half days" }, { key: "absent", header: "Absent" }, { key: "leave_paid", header: "Leave (paid)" }, { key: "leave_unpaid", header: "Leave (unpaid)" },
-              { key: "unmarked", header: "Not marked" }, { key: "payable_days", header: "Payable days" },
+              { key: "name", header: "Employee", render: (r) => <Box sx={{ minWidth: 150 }}><Typography variant="body2" sx={{ fontWeight: 600 }}>{r.name}</Typography><Typography variant="caption" color="text.secondary">{r.employee_code}</Typography></Box> },
+              { key: "present", header: "Present", align: "right" }, { key: "half_day", header: "Half", align: "right" }, { key: "absent", header: "Absent", align: "right" },
+              { key: "leave", header: "Leave", align: "right", render: (r) => r.leave_paid + r.leave_unpaid },
+              { key: "unmarked", header: "Not marked", align: "right", render: (r) => (r.unmarked > 0 ? <StatusChip tone="warning" label={String(r.unmarked)} /> : "0") },
+              { key: "payable_days", header: "Payable", align: "right" },
             ]} />
-          <Caption>Select a person to see their days.</Caption>
+          <Caption>Of {summary[0]?.working_days ?? 0} working days. Select a person to see their days below.</Caption>
         </Section>
       )}
       {editing && view && <DayEditor memberId={view.member.id} day={editing} onDone={() => { setEditing(null); load(); }} />}
       {showMonth && view && (
-        <Section title={`${view.member.name}, ${view.month}`} id="days">
+        <Section title={`${view.member.name}, ${view.month}`} id="days" actions={summary.length <= 1 ? <MonthPicker month={month} max={thisMonth} onChange={setMonth} /> : undefined}>
+          {summary.length <= 1 && <Err message={err} />}
           <DataTable label="Days" rows={view.days} getRowId={(d) => d.date} pageSize={50}
             columns={[
-              { key: "date", header: "Date" }, { key: "weekday", header: "Day" }, { key: "status", header: "Status", render: dayCell },
-              { key: "in", header: "In", render: (d) => d.record?.check_in ?? "" }, { key: "out", header: "Out", render: (d) => d.record?.check_out ?? "" },
-              { key: "break", header: "Breaks", render: (d) => (d.break_minutes ? minutesText(d.break_minutes) : "") },
-              { key: "worked", header: "Worked", render: (d) => minutesText(d.worked_minutes) },
-              { key: "note", header: "Note", render: (d) => [`${d.record?.note ?? ""}${d.record?.source === "manual" ? " (HR)" : d.record?.source === "corrected" ? " (corrected)" : ""}`.trim(), d.record?.checkout_note ? `Left early: ${d.record.checkout_note}` : ""].filter(Boolean).join(" / ") },
+              { key: "date", header: "Date", render: (d) => <Box sx={{ whiteSpace: "nowrap" }}>{shortDate(d.date)}</Box> }, { key: "status", header: "Status", render: dayCell },
+              { key: "hours", header: "Hours", render: (d) => (d.record?.check_in ? <Box sx={{ whiteSpace: "nowrap" }}>{d.record.check_in} to {d.record.check_out ?? "…"}</Box> : "") },
+              { key: "worked", header: "Worked", render: (d) => (d.worked_minutes != null ? minutesText(d.worked_minutes) + (d.break_minutes ? ` (${minutesText(d.break_minutes)} breaks)` : "") : "") },
+              { key: "note", header: "Note", render: (d) => [`${d.record?.note ?? ""}${d.record?.source === "manual" ? " (HR)" : d.record?.source === "corrected" ? " (corrected)" : ""}`.trim(), d.record?.checkout_note ? `Left early: ${d.record.checkout_note}` : ""].filter(Boolean).join(" · ") },
               ...(canManage ? [{ key: "mark", header: "", render: (d: Day) => (d.employed && d.date <= view.today ? <Button variant="text" onClick={() => setEditing(d)}>Mark</Button> : null) }] : []),
             ]} />
         </Section>

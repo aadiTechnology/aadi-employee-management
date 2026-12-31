@@ -127,6 +127,30 @@ class AttendanceBreak(Tenanted, Base):
     note: Mapped[str] = mapped_column(String(200), default="")
 
 
+class AttendanceCorrection(Tenanted, Base):
+    """An employee's request to correct one day of their own attendance. The system-captured times (what the record held when the request was made) are kept
+    in the orig_* columns and never change, so the approver sees both versions and the history stays after the day is corrected. Breaks are lists of
+    {"start": "HH:MM", "end": "HH:MM", "note": ""} in the company's time zone."""
+
+    __tablename__ = "attendance_corrections"
+    __table_args__ = (Index("ix_corrections_tenant_member_date", "tenant_id", "member_id", "work_date"), Index("ix_corrections_tenant_status", "tenant_id", "status"))
+    member_id: Mapped[str] = mapped_column(String(36))
+    work_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending, approved, rejected, withdrawn
+    orig_exists: Mapped[bool] = mapped_column(Boolean, default=False)
+    orig_status: Mapped[str] = mapped_column(String(12), default="")
+    orig_check_in: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    orig_check_out: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    orig_breaks: Mapped[list] = mapped_column(JSON, default=list)
+    new_check_in: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    new_check_out: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    new_breaks: Mapped[list] = mapped_column(JSON, default=list)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    decided_by: Mapped[str] = mapped_column(String(200), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+
+
 class LeaveType(Tenanted, Base):
     """A kind of leave. A paid type has a yearly allowance of days; an unpaid type has none (it is not limited, and payroll reduces salary for it)."""
 

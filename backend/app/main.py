@@ -19,7 +19,7 @@ from app import sharedsvc
 from app.identity_client import IdentityClient, IdentityHooks
 from app.org import CATALOG, M
 from app import uiconfig
-from app.routers import attendance, dashboard, employee_import, employees, devices, holidays, leave, notifications, payroll
+from app.routers import attendance, attendance_corrections, dashboard, employee_import, employees, devices, holidays, leave, notifications, payroll
 
 logger = logging.getLogger("employees")
 
@@ -84,7 +84,7 @@ def create_app(settings: Settings | None = None, oidc_http=None, identity_http=N
         else:
             app.include_router(oidc.create_router(settings, oidc.OIDCClient(settings, oidc_http)))
     org_router = create_org_router(get_db=database.get_db, principal=principal, M=M, catalog=CATALOG, hooks=hooks)
-    for router in (employee_import.router, employees.router, dashboard.router, devices.router, holidays.router, attendance.router, leave.router, payroll.router, notifications.router, uiconfig.router, org_router):
+    for router in (employee_import.router, employees.router, dashboard.router, devices.router, holidays.router, attendance_corrections.router, attendance.router, leave.router, payroll.router, notifications.router, uiconfig.router, org_router):
         app.include_router(router, prefix="/api")
     return app
 

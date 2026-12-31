@@ -28,6 +28,13 @@ export interface LeaveInfo { fraction: number; paid: boolean; type: string }
 export interface Day {
   date: string; weekday: string; kind: string; holiday_name: string | null; employed: boolean; record: DayRecord | null; leave: LeaveInfo | null;
   worked_minutes: number | null; break_minutes: number; breaks: Break[];
+  can_correct?: boolean; correction?: { id: string; status: string; decision_note: string } | null;
+}
+export interface CorrBreak { start: string; end: string | null; note: string }
+export interface CorrBlock { exists: boolean; check_in: string | null; check_out: string | null; breaks: CorrBreak[]; break_minutes: number; worked_minutes: number | null }
+export interface Correction {
+  id: string; date: string; member: { id: string; name: string; email: string }; status: string; reason: string; system: CorrBlock; edited: CorrBlock; system_status: string;
+  difference_minutes: number | null; decided_by: string; decided_at: string | null; decision_note: string; created_at: string; can_approve: boolean; can_withdraw: boolean;
 }
 export interface MonthView { month: string; today: string; member: { id: string; name: string; email: string }; days: Day[] }
 export interface SummaryRow {
@@ -151,6 +158,11 @@ export const api = {
   approveLeave: (id: string, note = "") => call<LeaveRequest>("POST", `/leave/requests/${id}/approve`, { note }),
   rejectLeave: (id: string, note: string) => call<LeaveRequest>("POST", `/leave/requests/${id}/reject`, { note }),
   cancelLeave: (id: string) => call<LeaveRequest>("POST", `/leave/requests/${id}/cancel`),
+  corrections: (q = "") => call<{ corrections: Correction[] }>("GET", `/attendance/corrections${q}`).then((r) => r.corrections),
+  askCorrection: (b: Record<string, unknown>) => call<Correction>("POST", "/attendance/corrections", b),
+  approveCorrection: (id: string, note = "") => call<Correction>("POST", `/attendance/corrections/${id}/approve`, { note }),
+  rejectCorrection: (id: string, note: string) => call<Correction>("POST", `/attendance/corrections/${id}/reject`, { note }),
+  withdrawCorrection: (id: string) => call<Correction>("POST", `/attendance/corrections/${id}/withdraw`),
   notices: () => call<{ unread: number; items: Notice[] }>("GET", "/notifications"),
   readNotice: (id: string) => call<void>("POST", `/notifications/${id}/read`),
   readAllNotices: () => call<void>("POST", "/notifications/read-all"),

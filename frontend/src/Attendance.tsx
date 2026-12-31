@@ -14,7 +14,6 @@ function CheckInCard({ onChange }: { onChange: () => void }) {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");        // why the person leaves early
   const [breakNote, setBreakNote] = useState("");
-  const [past, setPast] = useState({ start: "", end: "", note: "" });
   const load = useCallback(() => api.today().then((x) => { setT(x); setFetchedAt(Date.now()); }).catch((e) => setErr((e as ApiError).message)), []);
   useEffect(() => { load(); const a = setInterval(load, 60000), b = setInterval(() => tick((n) => n + 1), 30000); return () => { clearInterval(a); clearInterval(b); }; }, [load]);
   const act = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); await load(); onChange(); } catch (e) { setErr((e as ApiError).message); } };
@@ -53,17 +52,6 @@ function CheckInCard({ onChange }: { onChange: () => void }) {
             { key: "start", header: "From" }, { key: "end", header: "To", render: (b) => b.end ?? "On break" }, { key: "note", header: "Note" },
             { key: "x", header: "", render: (b) => (b.open ? null : <Button variant="text" onClick={() => act(() => api.deleteBreak(b.id))}>Remove</Button>) },
           ]} />
-      )}
-      {r?.check_in && (
-        <details style={{ marginTop: 8 }}>
-          <summary>Add a break I forgot to record</summary>
-          <FormGrid min={160}>
-            <TextField label="From" type="time" value={past.start} onChange={(v) => setPast({ ...past, start: v })} />
-            <TextField label="To" type="time" value={past.end} onChange={(v) => setPast({ ...past, end: v })} />
-            <TextField label="Note" value={past.note} onChange={(v) => setPast({ ...past, note: v })} />
-          </FormGrid>
-          <Button variant="secondary" disabled={!past.start || !past.end} onClick={() => act(async () => { await api.addBreak(past); setPast({ start: "", end: "", note: "" }); })}>Add break</Button>
-        </details>
       )}
       <Err message={err} />
     </Section>
@@ -188,6 +176,8 @@ export default function AttendancePage({ me }: { me: Me }) {
   const canManage = me.caps.includes("attendance.manage");
   const canSetHours = me.caps.includes("settings.manage");
   const [reloaded, setReloaded] = useState(0);
+  // The month view is for people who look after others (the team summary, marking days); everyone else sees their own week only.
+  const showMonth = summary.length > 1 || canManage;
   const load = useCallback(async () => {
     try {
       const [s, v] = await Promise.all([api.attendanceSummary(month), api.attendanceMonth(month, memberId)]);
@@ -207,10 +197,12 @@ export default function AttendancePage({ me }: { me: Me }) {
     <>
       {canCheckIn && <CheckInCard onChange={() => { load(); setReloaded((n) => n + 1); }} />}
       <WeekCard refresh={reloaded} />
-      <Section title="Month">
-        <FormGrid min={200}><TextField label="Month" type="month" value={month} max={thisMonth} onChange={(v) => v && setMonth(v)} /></FormGrid>
-        <Err message={err} />
-      </Section>
+      {showMonth && (
+        <Section title="Month">
+          <FormGrid min={200}><TextField label="Month" type="month" value={month} max={thisMonth} onChange={(v) => v && setMonth(v)} /></FormGrid>
+          <Err message={err} />
+        </Section>
+      )}
       {summary.length > 1 && (
         <Section title={`Attendance for ${month}`} id="summary">
           <DataTable label="Attendance summary" rows={summary} getRowId={(r) => r.member_id} onRowClick={(r) => { setEditing(null); setMemberId(r.member_id); }} pageSize={50}
@@ -223,7 +215,7 @@ export default function AttendancePage({ me }: { me: Me }) {
         </Section>
       )}
       {editing && view && <DayEditor memberId={view.member.id} day={editing} onDone={() => { setEditing(null); load(); }} />}
-      {view && (
+      {showMonth && view && (
         <Section title={`${view.member.name}, ${view.month}`} id="days">
           <DataTable label="Days" rows={view.days} getRowId={(d) => d.date} pageSize={50}
             columns={[

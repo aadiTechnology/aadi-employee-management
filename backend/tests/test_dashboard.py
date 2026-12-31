@@ -149,3 +149,51 @@ def test_the_dashboard_is_per_company(client):
     record(member_id(client, a), MON, tenant="co-a")
     assert week(client, a)["week"]["actual_minutes"] == DAY
     assert week(client, b)["week"]["actual_minutes"] == 0
+
+
+# ---- release 5: an administrator can take the Dashboard menu away from a role -------------------------------------------------------------------------
+
+def _remove_dashboard_from(client, role_key):
+    admin = H("admin1", "admin")
+    client.get("/api/me", headers=admin)
+    roles = client.get("/api/org/roles", headers=admin).json()
+    roles = roles["roles"] if isinstance(roles, dict) else roles
+    r = next(x for x in roles if x["key"] == role_key)
+    caps = [c for c in r["caps"] if c != "dashboard.view"]
+    out = client.put(f"/api/org/roles/{r['id']}", headers=admin, json={"caps": caps})
+    assert out.status_code == 200, out.text
+
+
+def test_default_roles_hold_the_dashboard_capability_and_the_role_screen_lists_it(client):
+    def caps(role):
+        return set(client.get("/api/me", headers=H(f"u-{role}", role)).json()["caps"])
+    for role in ("admin", "hr_admin", "payroll", "manager", "employee"):
+        assert "dashboard.view" in caps(role), role
+    client.get("/api/me", headers=H("admin1", "admin"))
+    cat = client.get("/api/org/catalog", headers=H("admin1", "admin")).json()
+    cat = cat.get("catalog", cat)
+    assert any(c["key"] == "dashboard.view" and c["feature"] == "dashboard" for c in cat["capabilities"])
+
+
+def test_a_role_without_dashboard_view_is_refused_but_keeps_attendance(client):
+    e = H("e1")
+    client.get("/api/me", headers=e)
+    assert client.get("/api/dashboard/hours", headers=e).status_code == 200
+    _remove_dashboard_from(client, "employee")
+    assert client.get("/api/dashboard/hours", headers=e).status_code == 403
+    me = client.get("/api/me", headers=e).json()
+    assert "dashboard.view" not in me["caps"] and "attendance.view:own" in me["caps"]  # the menu goes, attendance stays
+    assert client.get("/api/attendance/week", headers=e).status_code == 200
+
+
+def test_the_dashboard_migration_keeps_it_for_roles_that_see_attendance():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0011_dashboard_capability.py"
+    spec = importlib.util.spec_from_file_location("m0011", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.with_dashboard(["employees.view:own", "attendance.view:own"]) == ["employees.view:own", "attendance.view:own", "dashboard.view"]
+    assert m.with_dashboard(["attendance.view:all", "dashboard.view"]) == ["attendance.view:all", "dashboard.view"]  # already there: unchanged
+    assert m.with_dashboard(["employees.view:own"]) == ["employees.view:own"]  # no attendance: nothing added

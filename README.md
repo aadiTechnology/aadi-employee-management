@@ -103,3 +103,10 @@ Employees screen, **Upload from Excel** (needs `employees.manage`: administrator
 - `dashboard.view` is a capability (feature "Dashboard" on the Roles and features screen). Removing it from a role hides the Dashboard menu and the API (`/api/dashboard/hours`) refuses that role; migration `0011` gives it to every role that can already see attendance. Without it, people land on Attendance after sign-in.
 - Logout: at sign-in the app asks Identity how many products the person can open (`/api/me/products`). If only this one, Logout sends them straight to the Identity sign-in page; otherwise they come back here as before. If Identity cannot say, the old behaviour applies.
 - Attendance: the "Add a break I forgot to record" form is gone from the screen (the API stays). People who only see themselves see the week only; the month picker, team summary and month table remain for people who look after others (managers, HR, administrators).
+
+## Attendance corrections (Release 6)
+
+An employee can ask to correct a finished day of their own attendance (the last 7 days; today only after check-out): check-in, check-out and breaks, with a reason.
+The request keeps what the system captured next to what the employee asked for. HR (any employee) or the person's manager (their team) approves or rejects, seeing
+both versions and the difference in hours; the permission is `attendance.approve` (all or team). Only an approved request changes the day (source "corrected"), so
+hours, the dashboard and payroll keep using the system times until then. Nobody decides their own request. HR's direct marking is unchanged. API: `/api/attendance/corrections`.

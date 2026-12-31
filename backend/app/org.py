@@ -25,6 +25,7 @@ CAPABILITIES = [
     Capability("attendance.view", "See attendance", ("all", "team", "own"), "attendance"),
     Capability("attendance.checkin", "Check in and out for themselves", (), "attendance"),
     Capability("attendance.manage", "Mark or correct anyone's attendance and set the work week", (), "attendance"),
+    Capability("attendance.approve", "Approve or reject attendance corrections that employees ask for", ("all", "team"), "attendance"),
     Capability("leave.view", "See leave requests and balances", ("all", "team", "own"), "leave"),
     Capability("leave.request", "Ask for leave and cancel their own requests", (), "leave"),
     Capability("leave.approve", "Approve or reject leave requests", ("all", "team"), "leave"),
@@ -36,11 +37,11 @@ CAPABILITIES = [
 ROLES = [
     RoleDef("admin", "Administrator", description="Everything, including people, departments and roles"),
     RoleDef("hr_admin", "HR administrator", ("employees.view:all", "employees.manage", "designations.manage", "org.users.view", "org.users.manage", "org.departments.manage",
-            "holidays.view", "holidays.manage", "dashboard.view", "attendance.view:all", "attendance.checkin", "attendance.manage",
+            "holidays.view", "holidays.manage", "dashboard.view", "attendance.view:all", "attendance.checkin", "attendance.manage", "attendance.approve:all",
             "leave.view:all", "leave.request", "leave.approve:all", "leave.manage"),
             "Keeps the employee records, departments and designations"),
     RoleDef("payroll", "Payroll", ("employees.view:all", "org.users.view", "holidays.view", "dashboard.view", "attendance.view:all", "leave.view:all", "payroll.view:all", "payroll.manage"), "Sets salaries and runs payroll"),
-    RoleDef("manager", "Manager", ("employees.view:team", "org.users.view", "holidays.view", "dashboard.view", "attendance.view:team", "attendance.checkin", "leave.view:team", "leave.request", "leave.approve:team", "payroll.view:own"), "Sees the people who report to them"),
+    RoleDef("manager", "Manager", ("employees.view:team", "org.users.view", "holidays.view", "dashboard.view", "attendance.view:team", "attendance.checkin", "attendance.approve:team", "leave.view:team", "leave.request", "leave.approve:team", "payroll.view:own"), "Sees the people who report to them"),
     RoleDef("employee", "Employee", ("employees.view:own", "holidays.view", "dashboard.view", "attendance.view:own", "attendance.checkin", "leave.view:own", "leave.request", "payroll.view:own"), "Sees their own record, checks in, asks for leave and reads their payslips"),
 ]
 CATALOG = ProductCatalog("employees", CAPABILITIES, ROLES, admin_role="admin", default_role="employee", features={"employees": "Employees", "dashboard": "Dashboard", "holidays": "Holidays", "attendance": "Attendance", "leave": "Leave", "payroll": "Payroll", "settings": "Settings"})

@@ -22,7 +22,9 @@ def notify(db: Session, tenant: str, member_id: str, kind: str, message: str, re
 
 
 EMAIL_SUBJECTS = {"leave.requested": "New leave request", "leave.approved": "Your leave was approved", "leave.rejected": "Your leave was not approved",
-                  "leave.cancelled": "A leave request was cancelled", "payslip.ready": "Your payslip is ready"}
+                  "leave.cancelled": "A leave request was cancelled", "payslip.ready": "Your payslip is ready",
+                  "attendance.correction.requested": "Attendance correction to approve", "attendance.correction.approved": "Your attendance correction was approved",
+                  "attendance.correction.rejected": "Your attendance correction was not approved"}
 
 
 def _email(db: Session, tenant: str, member_id: str, kind: str, message: str, ref_id: str) -> None:
@@ -39,13 +41,13 @@ def _email(db: Session, tenant: str, member_id: str, kind: str, message: str, re
         logging.getLogger("employees.shared").exception("email notice failed")
 
 
-def approvers_for(db: Session, tenant: str, requester) -> list[str]:
-    """Who should be told about a leave request: the person's manager when the manager may approve; otherwise everyone who may approve for the whole
+def approvers_for(db: Session, tenant: str, requester, cap: str = "leave.approve") -> list[str]:
+    """Who should be told about a request (leave by default; cap names another approval capability): the person's manager when the manager may approve; otherwise everyone who may approve for the whole
     company. Never the requester."""
     roles = {r.id: Access(r.caps or []) for r in db.scalars(select(M.Role).where(M.Role.tenant_id == tenant)).all()}
     members = db.scalars(select(M.Member).where(M.Member.tenant_id == tenant, M.Member.status == "active")).all()
     if requester.manager_id:
         boss = next((m for m in members if m.id == requester.manager_id), None)
-        if boss is not None and roles.get(boss.role_id, Access([])).scope("leave.approve") in ("all", "team"):
+        if boss is not None and roles.get(boss.role_id, Access([])).scope(cap) in ("all", "team"):
             return [boss.id]
-    return [m.id for m in members if m.id != requester.id and roles.get(m.role_id, Access([])).scope("leave.approve") == "all"]
+    return [m.id for m in members if m.id != requester.id and roles.get(m.role_id, Access([])).scope(cap) == "all"]

@@ -16,7 +16,8 @@ from aadi_org.service import OrgService
 from app import db as database
 from app.auth import CurrentUser, current_user, require_cap
 from app.hours import get_hours, validate_hours, worked_minutes
-from app.models import ATTENDANCE_STATUSES, AttendanceBreak, AttendanceRecord, AttendanceSettings, EmployeeProfile
+from app import corrections as cx
+from app.models import ATTENDANCE_STATUSES, AttendanceBreak, AttendanceCorrection, AttendanceRecord, AttendanceSettings, EmployeeProfile
 from app.leaveutil import approved_leave_by_day
 from app.org import CATALOG, M
 from app.workcalendar import day_kind, employed_on, get_settings, holidays_between, month_bounds, today_in, visible_ids, zone
@@ -301,18 +302,28 @@ def _person_days(db: Session, user: CurrentUser, member_id: str, first: date, la
     profile = _profile(db, user.tenant_id, member_id)
     leave = approved_leave_by_day(db, user.tenant_id, first, last, off, hol, {member_id}).get(member_id, {})
     now = datetime.now(timezone.utc)
+    own = member_id == user.member_id and user.can("attendance.checkin")  # a person may ask to correct their own days; nobody else sees these fields
+    latest: dict[date, AttendanceCorrection] = {}
+    if own:
+        for c in db.scalars(select(AttendanceCorrection).where(AttendanceCorrection.tenant_id == user.tenant_id, AttendanceCorrection.member_id == member_id,
+                                                               AttendanceCorrection.work_date >= first, AttendanceCorrection.work_date <= last).order_by(AttendanceCorrection.created_at)).all():
+            latest[c.work_date] = c
     days = []
     d = first
     while d <= last:
         r = recs.get(d)
         day_breaks = brks.get(d, [])
+        corr = latest.get(d)
         known = r is not None and r.check_in_at is not None and (r.check_out_at is not None or d == current)
         days.append({"date": d.isoformat(), "weekday": WEEKDAYS[d.weekday()], "kind": day_kind(d, off, hol), "holiday_name": hol.get(d),
                      "employed": _employed_on(profile, d), "record": _record_out(r, tz),
                      "worked_minutes": worked_minutes(r.check_in_at, r.check_out_at, day_breaks, now) if known else None,
                      "break_minutes": int(sum(((b.end_at or now) - b.start_at).total_seconds() for b in day_breaks) // 60),
                      "breaks": [_break_out(b, tz) for b in day_breaks],
-                     "leave": {"fraction": leave[d][0], "paid": leave[d][1], "type": leave[d][2]} if d in leave else None})
+                     "leave": {"fraction": leave[d][0], "paid": leave[d][1], "type": leave[d][2]} if d in leave else None,
+                     "can_correct": own and not (corr and corr.status == "pending") and not cx.can_request(
+                         {"exists": r is not None, "status": r.status if r else "", "check_out": r.check_out_at if r else None}, d, current, _employed_on(profile, d)),
+                     "correction": {"id": corr.id, "status": corr.status, "decision_note": corr.decision_note} if corr else None})
         d += timedelta(days=1)
     return {"today": current.isoformat(), "member": {"id": member.id, "name": member.name or member.email, "email": member.email}, "days": days}
 

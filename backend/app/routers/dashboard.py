@@ -74,7 +74,7 @@ def _period(db: Session, tenant: str, member_id: str, first: date, last: date, t
 
 
 @router.get("/dashboard/hours")
-def hours_dashboard(date_: str = Query("", alias="date"), member_id: str = "", user: CurrentUser = Depends(require_cap("attendance.view")), db: Session = Depends(database.get_db)):
+def hours_dashboard(date_: str = Query("", alias="date"), member_id: str = "", user: CurrentUser = Depends(require_cap("dashboard.view")), db: Session = Depends(database.get_db)):
     """The week (Monday to Sunday) and the month that contain `date` (default today; the future is refused), for the signed-in person or, within the
     role's attendance visibility, someone else."""
     off, tzname = get_settings(db, user.tenant_id)

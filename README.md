@@ -97,3 +97,9 @@ Employees screen, **Upload from Excel** (needs `employees.manage`: administrator
 - Rules: up to 200 rows and 2 MB; only new people (an existing email is an error, existing records are never changed); departments matched by name ignoring capitals and created once if missing; roles must be in the company's role list and the Administrator role cannot be given by upload; designations must already exist; manager is an existing person or another row (no loops); typed Employee IDs must be unused, blank ones are generated; text starting with `= + - @` is refused. Joining date is required.
 - Each new person is then enrolled with Aadi Identity (invitation email); a failure there is reported per person and never undoes the import.
 - Tests: `backend/tests/test_employee_import.py`.
+
+## Release 5: dashboard per role, logout, simpler attendance
+
+- `dashboard.view` is a capability (feature "Dashboard" on the Roles and features screen). Removing it from a role hides the Dashboard menu and the API (`/api/dashboard/hours`) refuses that role; migration `0011` gives it to every role that can already see attendance. Without it, people land on Attendance after sign-in.
+- Logout: at sign-in the app asks Identity how many products the person can open (`/api/me/products`). If only this one, Logout sends them straight to the Identity sign-in page; otherwise they come back here as before. If Identity cannot say, the old behaviour applies.
+- Attendance: the "Add a break I forgot to record" form is gone from the screen (the API stays). People who only see themselves see the week only; the month picker, team summary and month table remain for people who look after others (managers, HR, administrators).

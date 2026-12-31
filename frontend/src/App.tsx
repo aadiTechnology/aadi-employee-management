@@ -180,8 +180,9 @@ export default function App() {
   if (!employee && !profileFailed) return <AadiProvider config={config}><main style={{ padding: 24 }}><p>Loading...</p></main></AadiProvider>;
   // The Employee role sees a short menu: Employees, Payroll and Designations are for HR, payroll and administrators (the server still decides what anyone may do).
   const plainEmployee = employee?.role === "employee";
-  const hasDashboard = me.caps.some((c) => c.startsWith("attendance.view"));
-  const current: Page = page ?? (hasDashboard ? "dashboard" : plainEmployee ? "attendance" : "employees");
+  const hasAttendance = me.caps.some((c) => c.startsWith("attendance.view"));
+  const hasDashboard = hasAttendance && me.caps.includes("dashboard.view");  // an administrator can take the Dashboard menu away from a role
+  const current: Page = page ?? (hasDashboard ? "dashboard" : hasAttendance ? "attendance" : "employees");
   const firstName = (me.name || me.email).split(/[\s@]/)[0];
   const pages: { id: Page; label: string; show: boolean }[] = [
     { id: "dashboard", label: "Dashboard", show: hasDashboard },

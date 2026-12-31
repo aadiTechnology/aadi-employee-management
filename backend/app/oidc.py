@@ -76,6 +76,18 @@ class OIDCClient:
             raise HTTPException(401, "Sign-in was refused by Aadi Identity.")
         return resp.json()
 
+    def product_count(self, access_token: str) -> int | None:
+        """How many different Aadi products this person can open (None when Identity cannot say). Used only to decide where Logout lands."""
+        if not access_token:
+            return None
+        try:
+            resp = self.http.get(f"{self.s.identity_issuer_url}/api/me/products", headers={"Authorization": f"Bearer {access_token}"})
+            if resp.status_code != 200:
+                return None
+            return len({i.get("product") for i in resp.json().get("items", []) if i.get("product")})
+        except Exception:  # noqa: BLE001 - a hint only: sign-in must never fail because of it
+            return None
+
     def _keys(self) -> dict:
         now = time.time()
         if self._jwks is None or now - self._jwks[0] > JWKS_TTL:
@@ -226,6 +238,9 @@ def create_router(settings: Settings, oidc: OIDCClient) -> APIRouter:
             return HTMLResponse(NO_ACCOUNT_PAGE.format(message=html.escape(refusal), hub=html.escape(settings.identity_issuer_url + "/")), 403)
         session = {"sub": claims["sub"], "tid": claims["tid"], "email": claims.get("email", ""), "name": claims.get("name", ""),
                    "slug": claims.get("tenant_slug", "")}
+        products = oidc.product_count(tokens.get("access_token", ""))
+        if products is not None:
+            session["np"] = products  # 1 = this is their only product: Logout then goes straight to the Identity sign-in page
         if tx.get("mr"):  # the mobile app: hand it a short-lived one-time code instead of a cookie
             code = _serializer(settings, "mobile-code").dumps({"session": session, "ch": tx["ch"], "jti": secrets.token_urlsafe(12)})
             resp = RedirectResponse(f"{tx['mr']}{'&' if '?' in tx['mr'] else '?'}{urlencode({'code': code})}", 303)
@@ -253,9 +268,14 @@ def create_router(settings: Settings, oidc: OIDCClient) -> APIRouter:
         return {"token": token, "expires_in": MOBILE_SESSION_SECONDS}
 
     @router.get("/auth/logout")
-    def logout():
-        target = f"{settings.identity_issuer_url}/logout?" + urlencode(
-            {"client_id": settings.identity_client_id, "post_logout_redirect_uri": settings.app_base_url + "/"})
+    def logout(request: Request):
+        """Ends the Identity session too. Someone whose only product is this one lands on the Identity sign-in page (no return address: Identity then shows
+        its own sign-in); someone with several products comes back here, as before."""
+        session = read_session(request) or {}
+        params = {"client_id": settings.identity_client_id}
+        if session.get("np") != 1:
+            params["post_logout_redirect_uri"] = settings.app_base_url + "/"
+        target = f"{settings.identity_issuer_url}/logout?" + urlencode(params)
         resp = RedirectResponse(target, 303)
         resp.delete_cookie(SESSION_COOKIE, path="/")
         return resp

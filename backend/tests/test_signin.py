@@ -203,3 +203,30 @@ def test_oversized_text_is_refused(client):
     assert client.post("/api/holidays", json={"date": "2026-01-26", "name": long}, headers=hr).status_code == 422
     assert client.put("/api/payroll/settings", json={"company_name": long}, headers=pay).status_code == 422
     assert client.post("/api/leave/types", json={"name": long, "paid": False}, headers=hr).status_code == 422
+
+
+def test_logout_goes_to_the_identity_sign_in_page_when_this_is_the_only_product(client, key):
+    for items, expect_return in (([{"product": "employees"}], False), ([{"product": "employees"}, {"product": "tracker"}], True), (None, True)):
+        jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
+        jwk.update(kid="k1", alg="RS256", use="sig")
+        seen = {}
+
+        def handler(request: httpx.Request, items=items, jwk=jwk, seen=seen) -> httpx.Response:
+            if request.url.path.endswith("/jwks.json"):
+                return httpx.Response(200, json={"keys": [jwk]})
+            if request.url.path.endswith("/token"):
+                claims = {"iss": ISSUER, "aud": "employees-web", "sub": "user-1", "tid": TENANT, "email": "first@acme.test", "name": "First", "nonce": seen["nonce"],
+                          "exp": int(time.time()) + 300, "iat": int(time.time())}
+                return httpx.Response(200, json={"id_token": jwt.encode(claims, key, algorithm="RS256", headers={"kid": "k1"}), "access_token": "tok"})
+            if request.url.path.endswith("/api/me/products"):
+                return httpx.Response(200, json={"items": items}) if items is not None else httpx.Response(500)
+            return httpx.Response(404)
+
+        settings = make_settings(app_env="test", auth_mode="oidc", app_base_url="https://employees.test.example", session_secret="s" * 32, identity_issuer_url=ISSUER,
+                                 identity_client_id="employees-web", identity_client_secret="secret")
+        c = TestClient(create_app(settings, oidc_http=httpx.Client(transport=httpx.MockTransport(handler))), base_url="https://employees.test.example")
+        c.get("/auth/callback", params={"code": "c", "state": start(c, seen)})
+        r = c.get("/auth/logout", follow_redirects=False)
+        q = parse_qs(urlparse(r.headers["location"]).query)
+        assert r.status_code == 303 and r.headers["location"].startswith(ISSUER + "/logout?") and q["client_id"] == ["employees-web"]
+        assert ("post_logout_redirect_uri" in q) is expect_return, (items, r.headers["location"])

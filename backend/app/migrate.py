@@ -60,3 +60,18 @@ if __name__ == "__main__":
         ensure_runtime_role()
     except Exception as exc:  # noqa: BLE001 - do not stop the API from starting
         print(f"Could not set up the runtime database role: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}")
+    import os
+
+    # Staging only: load the fictional Aadi-Test company (safe to repeat). Never on the production address.
+    if os.environ.get("STAGING_SEED") == "true" and os.environ.get("APP_BASE_URL", "").rstrip("/") != "https://employees.aaditechnology.com":
+        try:
+            from app import db as database
+            from app import seed_aadi_test as seed
+            from app.config import load_settings
+
+            database.init_db(load_settings().database_url)
+            for fn in (seed.seed, seed.seed_calendar, seed.seed_leave, seed.seed_salaries):
+                fn()
+            print("Staging: Aadi-Test company is ready.")
+        except Exception as exc:  # noqa: BLE001 - staging data must never stop the API from starting
+            print(f"Staging seed failed: {type(exc).__name__}: {str(exc).splitlines()[0][:200]}")

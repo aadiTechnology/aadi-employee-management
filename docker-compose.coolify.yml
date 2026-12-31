@@ -39,6 +39,7 @@ services:
       - IDENTITY_SERVICE_CLIENT_SECRET=${IDENTITY_SERVICE_CLIENT_SECRET:-}
       - EMAIL_SERVICE_URL=${EMAIL_SERVICE_URL:-}
       - DOCUMENT_SERVICE_URL=${DOCUMENT_SERVICE_URL:-}
+      - STAGING_SEED=${STAGING_SEED:-}
     depends_on:
       employees-db:
         condition: service_healthy

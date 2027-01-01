@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "Aadi Employees",
-    "slug": "aadi-employees",
+    "name": "Aadi",
+    "slug": "aadi",
     "version": "1.0.0",
-    "orientation": "default",
+    "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.aaditechnology.employees"
+      "bundleIdentifier": "com.aaditechnology.aadi"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.aaditechnology.employees"
+      "package": "com.aaditechnology.aadi"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -30,7 +30,8 @@
     ],
     "scheme": "aadiemployees",
     "extra": {
-      "apiBase": "https://employees.aaditechnology.com"
+      "apiBase": "https://employees.aaditechnology.com",
+      "identityUrl": "https://login.aaditechnology.com"
     },
     "experiments": {
       "tsconfigPaths": true

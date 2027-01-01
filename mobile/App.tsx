@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, SafeAreaView, ScrollView, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, Pressable, SafeAreaView, ScrollView, StatusBar as RNStatusBar, View } from "react-native";
 import * as Notifications from "expo-notifications";
 import { api, ApiError, Me } from "./src/api";
 import { IDENTITY_URL } from "./src/config";
@@ -13,6 +13,9 @@ import { Button, ErrorText, Muted, Text, TextInput, useColors } from "./src/ui";
 
 /** Salary and payslips are not shown anywhere for now. The screen and the server stay, so turning this on brings them back. */
 const SHOW_SALARY = false;
+/** Space above the top bar so the phone's clock and icons (the system status bar) do not sit on top of it. */
+const TOP_INSET = Platform.OS === "android" ? (RNStatusBar.currentHeight ?? 24) + 6 : 0;
+const LOGO = require("./assets/aadi-technology-logo.png");
 
 type Tab = "home" | "approvals" | "leave" | "holidays" | "account" | "notices" | "payslips";
 
@@ -80,7 +83,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
   if (booting) return <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator /></View>;
   if (!me) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, paddingTop: TOP_INSET }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }} keyboardShouldPersistTaps="handled">
           <Text style={{ fontSize: 28, fontWeight: "800", color: colors.ink }}>Aadi</Text>
           <Muted>Your work, in one place.</Muted>
@@ -116,8 +119,9 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
   const title: Record<Tab, string> = { home: "Today", approvals: "Approvals", leave: "Leave", holidays: "Holidays", account: "Account", notices: "Notices", payslips: "Payslips" };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-      <View style={{ flexDirection: "row", alignItems: "center", padding: 14, borderBottomWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingBottom: 10, paddingTop: TOP_INSET + 10, borderBottomWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
         {(tab === "payslips" || tab === "account" || tab === "notices") && <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => go(tab === "payslips" ? "account" : "home")} style={{ paddingRight: 12 }}><Text style={{ color: colors.primary, fontWeight: "700" }}>Back</Text></Pressable>}
+        <Image source={LOGO} accessibilityLabel="Aadi Technology" resizeMode="contain" style={{ width: 52, height: 33, marginRight: 10 }} />
         <Text accessibilityRole="header" style={{ flex: 1, fontSize: 18, fontWeight: "700" }}>{title[tab]}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={unread ? `Notices, ${unread} unread` : "Notices"} onPress={() => go("notices")}>
           <Text style={{ color: unread ? colors.primary : colors.muted, fontWeight: "700" }}>{unread ? `Notices (${unread})` : "Notices"}</Text>

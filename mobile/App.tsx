@@ -11,6 +11,9 @@ import { AadiMobileProvider } from "@aadi/mobile-ui";
 import { resolve, type UiConfig } from "@aadi/theme-engine";
 import { Button, ErrorText, Muted, Text, TextInput, useColors } from "./src/ui";
 
+/** Salary and payslips are not shown anywhere for now. The screen and the server stay, so turning this on brings them back. */
+const SHOW_SALARY = false;
+
 type Tab = "home" | "approvals" | "leave" | "holidays" | "account" | "notices" | "payslips";
 
 /** The suite's product modules. Each product says when a person has it and which tabs it adds; the shell adds sign-in, the bell and the profile.
@@ -56,7 +59,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
     const sub = Notifications.addNotificationResponseReceivedListener((r) => {
       const kind = String(r.notification.request.content.data?.kind ?? "");
       refreshWaiting(me); refreshUnread();
-      setTab(kind.startsWith("payroll") || kind.startsWith("payslip") ? "payslips" : kind.endsWith("requested") ? "approvals" : kind.startsWith("leave") ? "leave" : "notices");
+      setTab(SHOW_SALARY && (kind.startsWith("payroll") || kind.startsWith("payslip")) ? "payslips" : kind.endsWith("requested") ? "approvals" : kind.startsWith("leave") ? "leave" : "notices");
     });
     return () => sub.remove();
   }, [me, refreshUnread, refreshWaiting]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -135,7 +138,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
             <Text style={{ fontSize: 18, fontWeight: "700" }}>{me.name}</Text>
             <Muted>{me.email}</Muted>
             <View style={{ height: 16 }} />
-            {me.caps.some((c) => c.startsWith("payroll.view")) && <Button label="Payslips" kind="ghost" onPress={() => go("payslips")} />}
+            {SHOW_SALARY && me.caps.some((c) => c.startsWith("payroll.view")) && <Button label="Payslips" kind="ghost" onPress={() => go("payslips")} />}
             <View style={{ height: 24 }} />
             <Button label="Sign out" kind="ghost" onPress={logout} />
           </View>

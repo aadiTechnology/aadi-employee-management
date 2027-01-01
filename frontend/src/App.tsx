@@ -14,6 +14,9 @@ import AppearancePage from "./Appearance";
 
 import EmployeeUpload from "./EmployeeUpload";
 
+/** Salary and payslips are not shown anywhere for now (menu and profile link). The pages and the server stay as they are, so turning this on brings them back. */
+const SHOW_SALARY = false;
+
 type Page = "appearance" | "dashboard" | "employees" | "attendance" | "leave" | "payroll" | "holidays" | "designations" | "people" | "profile";
 
 function Errors({ message }: { message: string }) {
@@ -189,7 +192,7 @@ export default function App() {
     { id: "employees", label: "Employees", show: !plainEmployee && me.caps.some((c) => c.startsWith("employees.view")) },
     { id: "attendance", label: "Attendance", show: me.caps.some((c) => c.startsWith("attendance.view")) },
     { id: "leave", label: "Leave", show: me.caps.some((c) => c.startsWith("leave.view") || c === "leave.request") },
-    { id: "payroll", label: "Payroll", show: !plainEmployee && me.caps.some((c) => c.startsWith("payroll.")) },
+    { id: "payroll", label: "Payroll", show: SHOW_SALARY && !plainEmployee && me.caps.some((c) => c.startsWith("payroll.")) },
     { id: "holidays", label: "Holidays", show: me.caps.includes("holidays.view") },
     { id: "designations", label: "Designations", show: !plainEmployee },
     { id: "people", label: "People and roles", show: me.caps.includes("org.users.view") },
@@ -206,7 +209,7 @@ export default function App() {
         ] }}
         headerActions={<Notices onOpen={() => me.caps.some((c) => c.startsWith("leave.view")) && setPage("leave")} />}>
         <div id="main">
-          {current === "profile" && <ProfilePage me={me} employee={employee} failed={profileFailed} onPayslips={me.caps.some((c) => c.startsWith("payroll.view")) ? () => setPage("payroll") : undefined} />}
+          {current === "profile" && <ProfilePage me={me} employee={employee} failed={profileFailed} onPayslips={SHOW_SALARY && me.caps.some((c) => c.startsWith("payroll.view")) ? () => setPage("payroll") : undefined} />}
           {current === "dashboard" && <DashboardPage />}
           {current === "employees" && <EmployeesPage me={me} />}
           {current === "attendance" && <AttendancePage me={me} />}

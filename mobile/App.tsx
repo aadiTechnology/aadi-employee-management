@@ -11,7 +11,7 @@ import { AadiMobileProvider } from "@aadi/mobile-ui";
 import { resolve, type UiConfig } from "@aadi/theme-engine";
 import { Button, ErrorText, Muted, Text, TextInput, useColors } from "./src/ui";
 
-type Tab = "home" | "approvals" | "leave" | "more" | "notices" | "payslips" | "holidays";
+type Tab = "home" | "approvals" | "leave" | "holidays" | "account" | "notices" | "payslips";
 
 /** The suite's product modules. Each product says when a person has it and which tabs it adds; the shell adds sign-in, the bell and the profile.
  *  Employee Management is the first module; the next product registers here the same way. */
@@ -107,17 +107,20 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
     { id: "home", label: "Today", show: true },
     { id: "approvals", label: waiting ? `Approvals (${waiting})` : "Approvals", show: canApprove(me) },
     { id: "leave", label: "Leave", show: me.caps.some((c) => c.startsWith("leave.")) },
-    { id: "more", label: "More", show: true },
+    { id: "holidays", label: "Holidays", show: true },
   ];
   const go = (t: Tab) => { setTab(t); refreshWaiting(me); };
-  const title: Record<Tab, string> = { home: "Today", approvals: "Approvals", leave: "Leave", more: "More", notices: "Notices", payslips: "Payslips", holidays: "Holidays" };
+  const title: Record<Tab, string> = { home: "Today", approvals: "Approvals", leave: "Leave", holidays: "Holidays", account: "Account", notices: "Notices", payslips: "Payslips" };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ flexDirection: "row", alignItems: "center", padding: 14, borderBottomWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
-        {(tab === "payslips" || tab === "holidays" || tab === "notices") && <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => go(tab === "notices" ? "home" : "more")} style={{ paddingRight: 12 }}><Text style={{ color: colors.primary, fontWeight: "700" }}>Back</Text></Pressable>}
+        {(tab === "payslips" || tab === "account" || tab === "notices") && <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => go(tab === "payslips" ? "account" : "home")} style={{ paddingRight: 12 }}><Text style={{ color: colors.primary, fontWeight: "700" }}>Back</Text></Pressable>}
         <Text accessibilityRole="header" style={{ flex: 1, fontSize: 18, fontWeight: "700" }}>{title[tab]}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={unread ? `Notices, ${unread} unread` : "Notices"} onPress={() => go("notices")}>
           <Text style={{ color: unread ? colors.primary : colors.muted, fontWeight: "700" }}>{unread ? `Notices (${unread})` : "Notices"}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Account" onPress={() => go("account")} style={{ marginLeft: 14, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ color: "#fff", fontWeight: "700" }}>{(me.name || me.email).charAt(0).toUpperCase()}</Text>
         </Pressable>
       </View>
       <View style={{ flex: 1 }}>
@@ -127,14 +130,12 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
         {tab === "payslips" && <Payslips me={me} />}
         {tab === "holidays" && <Holidays />}
         {tab === "notices" && <Notices onRead={() => setUnread(0)} />}
-        {tab === "more" && (
+        {tab === "account" && (
           <View style={{ padding: 16 }}>
             <Text style={{ fontSize: 18, fontWeight: "700" }}>{me.name}</Text>
             <Muted>{me.email}</Muted>
             <View style={{ height: 16 }} />
             {me.caps.some((c) => c.startsWith("payroll.view")) && <Button label="Payslips" kind="ghost" onPress={() => go("payslips")} />}
-            <View style={{ height: 8 }} />
-            <Button label="Holidays" kind="ghost" onPress={() => go("holidays")} />
             <View style={{ height: 24 }} />
             <Button label="Sign out" kind="ghost" onPress={logout} />
           </View>
@@ -142,7 +143,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
       </View>
       <View style={{ flexDirection: "row", borderTopWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
         {tabs.filter((t) => t.show).map((t) => {
-          const on = tab === t.id || (t.id === "more" && (tab === "payslips" || tab === "holidays"));
+          const on = tab === t.id;
           return (
             <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => go(t.id)} style={{ flex: 1, padding: 14, alignItems: "center" }}>
               <Text style={{ color: on ? colors.primary : colors.muted, fontWeight: "600" }}>{t.label}</Text>

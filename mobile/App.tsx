@@ -87,6 +87,10 @@ function Main({ onSignedIn, onBooted }: { onSignedIn: () => void; onBooted: () =
   };
   const logout = async () => { await unregisterPush(); await signOut(); setMe(null); setTab("home"); setWaiting(0); setUnread(0); setEmail(""); setPassword(""); setCompanies(null); };
 
+  // Hooks stay above the early returns below: their number must not change between the login screen and the signed-in screen.
+  const prev = useRef<Tab>("home");
+  useEffect(() => { prev.current = tab; }, [tab]);
+  const [barWidth, setBarWidth] = useState(0);
   if (booting) return <View style={{ flex: 1, backgroundColor: "#ffffff" }} />;
   if (!me) {
     return (
@@ -124,10 +128,7 @@ function Main({ onSignedIn, onBooted }: { onSignedIn: () => void; onBooted: () =
   ];
   const ORDER: Tab[] = ["home", "approvals", "leave", "holidays"];
   const depth = (t: Tab) => (ORDER.includes(t) ? ORDER.indexOf(t) : 10);  // screens outside the tab bar sit "deeper": they arrive from the right, and Back returns from the left
-  const prev = useRef<Tab>("home");
   const dir = Math.sign(depth(tab) - depth(prev.current)) || 1;
-  useEffect(() => { prev.current = tab; }, [tab]);
-  const [barWidth, setBarWidth] = useState(0);
   const go = (t: Tab) => { setTab(t); refreshWaiting(me); };
   const title: Record<Tab, string> = { home: "Today", approvals: "Approvals", leave: "Leave", holidays: "Holidays", account: "Account", notices: "Notices", payslips: "Payslips" };
   return (

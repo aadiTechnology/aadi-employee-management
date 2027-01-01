@@ -116,6 +116,43 @@ class OIDCClient:
             raise HTTPException(401, "The sign-in token is not for this product.")
         return claims
 
+    def verify_access_token(self, token: str) -> dict | None:
+        """The claims of an access token Identity gave the mobile app for this product, or None when it is not valid (bad signature, expired, wrong product)."""
+        try:
+            kid = jwt.get_unverified_header(token).get("kid")
+            jwk = self._keys().get(kid)
+            if jwk is None:
+                self._jwks = None
+                jwk = self._keys().get(kid)
+            if jwk is None:
+                return None
+            claims = jwt.decode(token, RSAAlgorithm.from_jwk(json.dumps(jwk)), algorithms=["RS256"], audience=self.s.identity_product_key,
+                                issuer=[self.s.identity_issuer_url, *self.s.identity_issuer_also_accept], options={"require": ["exp", "iss", "aud", "sub"]})
+        except Exception:  # noqa: BLE001 - any failure means "not a valid token"
+            return None
+        return claims if claims.get("tid") and claims.get("product") in (None, self.s.identity_product_key) else None
+
+
+_identity_accepted: dict[tuple[str, str], float] = {}
+IDENTITY_RECHECK_SECONDS = 300
+
+
+def _session_from_identity_token(request: Request, token: str) -> dict | None:
+    """The mobile app's own sign-in: the bearer is an access token signed by Identity (short-lived; the app renews it with its refresh token).
+    The person must also have an account here; that lookup is remembered for a few minutes."""
+    oidc = getattr(request.app.state, "oidc", None)
+    claims = oidc.verify_access_token(token) if oidc else None
+    if not claims:
+        return None
+    key, now = (claims["tid"], claims["sub"]), time.time()
+    if now - _identity_accepted.get(key, 0) > IDENTITY_RECHECK_SECONDS:
+        if record_login(claims):
+            return None
+        for k in [k for k, t in _identity_accepted.items() if now - t > IDENTITY_RECHECK_SECONDS * 4]:
+            _identity_accepted.pop(k, None)
+        _identity_accepted[key] = now
+    return {"sub": claims["sub"], "tid": claims["tid"], "email": claims.get("email", ""), "name": claims.get("name", ""), "slug": claims.get("tenant_slug", "")}
+
 
 def _serializer(settings: Settings, salt: str) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.session_secret, salt=salt)
@@ -131,10 +168,11 @@ def read_session(request: Request) -> dict | None:
     settings = request.app.state.settings
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
+        bearer = auth[7:].strip()
         try:
-            return _serializer(settings, "mobile-session").loads(auth[7:].strip(), max_age=MOBILE_SESSION_SECONDS)
+            return _serializer(settings, "mobile-session").loads(bearer, max_age=MOBILE_SESSION_SECONDS)
         except BadSignature:
-            return None
+            return _session_from_identity_token(request, bearer)
     raw = request.cookies.get(SESSION_COOKIE)
     if not raw:
         return None

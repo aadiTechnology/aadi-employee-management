@@ -82,7 +82,8 @@ def create_app(settings: Settings | None = None, oidc_http=None, identity_http=N
         if not (settings.session_secret and settings.identity_issuer_url and settings.identity_client_id):
             logger.warning("OIDC sign-in is not configured: set SESSION_SECRET and the IDENTITY_* variables.")
         else:
-            app.include_router(oidc.create_router(settings, oidc.OIDCClient(settings, oidc_http)))
+            app.state.oidc = oidc.OIDCClient(settings, oidc_http)
+            app.include_router(oidc.create_router(settings, app.state.oidc))
     org_router = create_org_router(get_db=database.get_db, principal=principal, M=M, catalog=CATALOG, hooks=hooks)
     for router in (employee_import.router, employees.router, dashboard.router, devices.router, holidays.router, attendance_corrections.router, attendance.router, leave.router, payroll.router, notifications.router, uiconfig.router, org_router):
         app.include_router(router, prefix="/api")

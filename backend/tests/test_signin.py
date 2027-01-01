@@ -230,3 +230,38 @@ def test_logout_goes_to_the_identity_sign_in_page_when_this_is_the_only_product(
         q = parse_qs(urlparse(r.headers["location"]).query)
         assert r.status_code == 303 and r.headers["location"].startswith(ISSUER + "/logout?") and q["client_id"] == ["employees-web"]
         assert ("post_logout_redirect_uri" in q) is expect_return, (items, r.headers["location"])
+
+
+# ---- the mobile app's own sign-in: a bearer that Identity signed ---------------------------------------------------------------------
+
+def identity_access_token(key, **over):
+    claims = {"iss": ISSUER, "aud": "employees", "sub": "user-1", "tid": TENANT, "tenant_slug": "acme", "email": "first@acme.test", "name": "First Person",
+              "product": "employees", "exp": int(time.time()) + 300, "iat": int(time.time()), **over}
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": "k1"})
+
+
+def test_an_access_token_signed_by_identity_opens_the_api(client, key):
+    c, _ = make_client(key)
+    me = c.get("/api/me", headers={"Authorization": f"Bearer {identity_access_token(key)}"})
+    assert me.status_code == 200 and me.json()["email"] == "first@acme.test"
+
+
+def test_identity_tokens_that_are_wrong_are_refused(client, key):
+    c, _ = make_client(key)
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    bad = {
+        "forged": identity_access_token(other),
+        "expired": identity_access_token(key, exp=int(time.time()) - 10),
+        "other product": identity_access_token(key, aud="tracker", product="tracker"),
+        "other issuer": identity_access_token(key, iss="https://evil.example"),
+        "no company": identity_access_token(key, tid=""),
+    }
+    for why, t in bad.items():
+        assert c.get("/api/me", headers={"Authorization": f"Bearer {t}"}).status_code == 401, why
+
+
+def test_a_person_without_an_account_here_is_refused_even_with_a_good_token(client, key):
+    c, _ = make_client(key)
+    assert c.get("/api/me", headers={"Authorization": f"Bearer {identity_access_token(key)}"}).status_code == 200  # first person: administrator
+    stranger = identity_access_token(key, sub="user-9", email="stranger@acme.test")
+    assert c.get("/api/me", headers={"Authorization": f"Bearer {stranger}"}).status_code == 401

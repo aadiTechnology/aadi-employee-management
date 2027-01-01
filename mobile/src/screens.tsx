@@ -3,8 +3,9 @@ import { FlatList, RefreshControl, ScrollView, View } from "react-native";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { API_BASE } from "./config";
-import { api, ApiError, authHeader, Balance, LeaveRequest, LeaveType, Me, MyPayslip, Notice, Today } from "./api";
-import { Button, Card, ConfirmDialog, ErrorText, hhmm, inr, Muted, Row, Select, Text, TextInput, useColors, useContentStyle } from "./ui";
+import { ensureFresh } from "./session";
+import { api, ApiError, authHeader, Balance, Correction, Holiday, LeaveRequest, LeaveType, Me, MyPayslip, Notice, Today, Week } from "./api";
+import { Button, Card, ConfirmDialog, ErrorText, inr, Muted, Row, Select, Text, TextInput, useColors, useContentStyle } from "./ui";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 
@@ -21,30 +22,73 @@ function useLoad<T>(fn: () => Promise<T>, initial: T) {
   return { data, error, loading, reload };
 }
 
-export function Home({ me }: { me: Me }) {
+export const minutesText = (m: number | null | undefined) => (m == null ? "" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
+const DAYNAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const dayLabel = (iso: string) => { const d = new Date(`${iso}T00:00:00Z`); return `${DAYNAMES[d.getUTCDay()]} ${d.getUTCDate()}`; };
+const STATUS: Record<string, string> = { present: "Present", absent: "Absent", half_day: "Half day", leave: "Leave" };
+
+/** Today: one state, one button. Below it, the week at a glance. */
+export function Home({ me, waiting, onGo }: { me: Me; waiting: number; onGo: (t: "approvals") => void }) {
   const content = useContentStyle();
   const colors = useColors();
   const { data: today, error, loading, reload } = useLoad<Today | null>(api.today, null);
+  const { data: week, reload: reloadWeek } = useLoad<Week | null>(api.week, null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  const [fetchedAt, setFetchedAt] = useState(Date.now());
+  const [, tick] = useState(0);
+  useEffect(() => { setFetchedAt(Date.now()); }, [today]);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30000); return () => clearInterval(t); }, []);
   const r = today?.record;
-  const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(""); try { await fn(); await reload(); } catch (e) { setErr(msg(e)); } finally { setBusy(false); } };
+  const inOffice = !!today?.check_in_at && !today?.check_out_at;
+  const finished = !!today?.check_out_at;
+  const worked = today?.worked_minutes == null ? 0 : today.worked_minutes + (inOffice && !today.open_break ? Math.floor((Date.now() - fetchedAt) / 60000) : 0);
+  const required = today?.required_minutes ?? 0;
+  const early = inOffice && worked < required;
+  const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(""); try { await fn(); setNote(""); await Promise.all([reload(), reloadWeek()]); } catch (e) { setErr(msg(e)); } finally { setBusy(false); } };
+  const headline = finished ? `Checked out at ${r?.check_out}` : inOffice ? (today?.open_break ? "On a break" : `Checked in at ${r?.check_in}`) : r ? (STATUS[r.status] ?? r.status) : today?.kind === "holiday" ? `Holiday: ${today.holiday_name}` : today?.kind === "weekly_off" ? "Weekly off" : "Not checked in";
+  const pct = required ? Math.min(100, Math.round((worked / required) * 100)) : 0;
   return (
-    <ScrollView contentContainerStyle={content} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
-      <Text style={{ fontSize: 22, fontWeight: "700", color: colors.ink, marginBottom: 12 }}>Hello, {me.name.split(" ")[0] || "there"}</Text>
-      <Card title="Today">
-        {today ? (
-          <>
-            <Muted>{today.date}{today.kind === "weekly_off" ? " · Weekly off" : today.kind === "holiday" ? ` · Holiday: ${today.holiday_name}` : ""}</Muted>
-            <Text style={{ fontSize: 16, marginVertical: 8 }}>
-              {r ? `Checked in ${hhmm(r.check_in)}${r.check_out ? `, out ${hhmm(r.check_out)}` : ""}${r.status === "half_day" ? " · Half day" : ""}` : "Not checked in yet"}
-            </Text>
-            {today.kind === "working" && !r?.check_in && <Button label="Check in" busy={busy} onPress={() => act(api.checkIn)} />}
-            {today.kind === "working" && r?.check_in && !r.check_out && <Button label="Check out" busy={busy} onPress={() => act(api.checkOut)} />}
-          </>
-        ) : loading ? null : <Muted>Pull down to try again.</Muted>}
-        <ErrorText message={err || error} />
-      </Card>
+    <ScrollView contentContainerStyle={content} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { reload(); reloadWeek(); }} />}>
+      <Text style={{ fontSize: 16, color: colors.muted }}>Hello, {me.name.split(" ")[0] || "there"}</Text>
+      {today ? (
+        <View style={{ marginVertical: 16 }}>
+          <Text accessibilityRole="header" style={{ fontSize: 30, fontWeight: "800" }}>{headline}</Text>
+          <Muted>{today.date} · working hours {today.work_start} to {today.work_end}</Muted>
+          {(inOffice || finished) && (
+            <View style={{ marginTop: 14 }}>
+              <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: pct }} style={{ height: 10, borderRadius: 5, backgroundColor: colors.line, overflow: "hidden" }}>
+                <View style={{ width: `${pct}%`, height: 10, backgroundColor: finished && worked < required ? colors.warn : colors.primary }} />
+              </View>
+              <Muted>Worked {minutesText(worked)} of {minutesText(required)}</Muted>
+            </View>
+          )}
+          <View style={{ height: 16 }} />
+          {today.kind === "working" && !r?.check_in && <Button label="Check in" busy={busy} onPress={() => act(api.checkIn)} />}
+          {inOffice && early && !today.open_break && <TextInput label="Why are you leaving early? (needed to check out)" value={note} onChangeText={setNote} />}
+          {inOffice && today.open_break && <Button label="End break" busy={busy} onPress={() => act(api.endBreak)} />}
+          {inOffice && !today.open_break && <Button label="Check out" busy={busy} disabled={early && !note.trim()} onPress={() => act(() => api.checkOut(note.trim()))} />}
+          {inOffice && !today.open_break && <Button label="Start a break" kind="ghost" busy={busy} onPress={() => act(api.startBreak)} />}
+        </View>
+      ) : loading ? null : <Muted>Pull down to try again.</Muted>}
+      <ErrorText message={err || error} />
+      {waiting > 0 && <Button label={`${waiting} waiting for your decision`} kind="ghost" onPress={() => onGo("approvals")} />}
+      {week && (
+        <View style={{ marginTop: 20 }}>
+          <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "700", marginBottom: 6 }}>This week</Text>
+          {week.days.filter((d) => d.date <= week.today).map((d) => {
+            const what = d.record ? `${STATUS[d.record.status] ?? d.record.status}${d.record.check_in ? ` · ${d.record.check_in} to ${d.record.check_out ?? "…"}` : ""}` : d.leave ? `Leave: ${d.leave.type}` : d.kind !== "working" ? (d.holiday_name ?? "Weekly off") : d.date === week.today ? "Today" : "Not marked";
+            return (
+              <View key={d.date} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.line }}>
+                <Text style={{ fontWeight: d.date === week.today ? "700" : "400", width: 70 }}>{dayLabel(d.date)}</Text>
+                <View style={{ flex: 1 }}><Text>{what}</Text></View>
+                <Muted>{d.worked_minutes != null ? minutesText(d.worked_minutes) : ""}</Muted>
+              </View>
+            );
+          })}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -140,6 +184,7 @@ export function Payslips({ me }: { me: Me }) {
   const open = async (m: MyPayslip) => {
     setBusy(m.month); setErr("");
     try {
+      await ensureFresh();
       const file = new File(Paths.cache, `payslip-${m.month}.pdf`);
       await File.downloadFileAsync(`${API_BASE}/api/payroll/runs/${m.month}/payslips/${me.member_id}.pdf`, file, { headers: authHeader(), idempotent: true });
       if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", dialogTitle: `Payslip ${m.month}` });
@@ -171,5 +216,62 @@ export function Notices({ onRead }: { onRead: () => void }) {
       renderItem={({ item }) => (
         <Card><Text style={{ fontWeight: item.read ? "400" : "700" }}>{item.message}</Text><Muted>{new Date(item.created_at).toLocaleString()}</Muted></Card>
       )} />
+  );
+}
+
+
+/** Everything waiting for this person to decide: leave requests and attendance corrections, in one list. */
+export function Approvals({ onChanged }: { onChanged: () => void }) {
+  const content = useContentStyle();
+  const { data, error, loading, reload } = useLoad(async () => {
+    const [leave, corr] = await Promise.all([api.teamLeave().catch(() => [] as LeaveRequest[]), api.corrections().catch(() => [] as Correction[])]);
+    return { leave, corr: corr.filter((c) => c.can_approve) };
+  }, { leave: [] as LeaveRequest[], corr: [] as Correction[] });
+  const [err, setErr] = useState("");
+  const [rejecting, setRejecting] = useState("");
+  const [note, setNote] = useState("");
+  const done = async (fn: () => Promise<unknown>) => { setErr(""); try { await fn(); setRejecting(""); setNote(""); await reload(); onChanged(); } catch (e) { setErr(msg(e)); } };
+  const Decide = ({ id, approve, reject }: { id: string; approve: () => Promise<unknown>; reject: (n: string) => Promise<unknown> }) => rejecting === id ? (
+    <View>
+      <TextInput label="Why is it not approved? (required)" value={note} onChangeText={setNote} />
+      <Row><Button label="Send" kind="danger" disabled={!note.trim()} onPress={() => done(() => reject(note.trim()))} /><Button label="Back" kind="ghost" onPress={() => setRejecting("")} /></Row>
+    </View>
+  ) : (
+    <Row><Button label="Approve" onPress={() => done(approve)} /><Button label="Reject" kind="ghost" onPress={() => { setRejecting(id); setNote(""); }} /></Row>
+  );
+  const empty = !loading && data.leave.length === 0 && data.corr.length === 0;
+  return (
+    <ScrollView contentContainerStyle={content} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
+      <ErrorText message={err || error} />
+      {empty && <Muted>Nothing is waiting for you.</Muted>}
+      {data.corr.map((c) => (
+        <Card key={c.id} title={`${c.member.name} · attendance on ${dayLabel(c.date)}`}>
+          <Row><Muted>Captured by the system</Muted><Muted>Edited by the employee</Muted></Row>
+          <Row><Text>{c.system.exists ? `${c.system.check_in ?? "–"} to ${c.system.check_out ?? "–"}` : "No record"}</Text><Text style={{ fontWeight: "700" }}>{c.edited.check_in} to {c.edited.check_out}</Text></Row>
+          <Row><Muted>{c.system.worked_minutes == null ? "" : minutesText(c.system.worked_minutes)}</Muted><Muted>{minutesText(c.edited.worked_minutes)} · breaks {minutesText(c.edited.break_minutes)}</Muted></Row>
+          <Muted>Reason: {c.reason}</Muted>
+          <Decide id={c.id} approve={() => api.approveCorrection(c.id)} reject={(n) => api.rejectCorrection(c.id, n)} />
+        </Card>
+      ))}
+      {data.leave.map((r) => (
+        <Card key={r.id} title={`${r.member.name} · ${r.leave_type.name}`}>
+          <Muted>{r.start_date}{r.end_date !== r.start_date ? ` to ${r.end_date}` : ""} · {r.days} day(s){r.reason ? ` · ${r.reason}` : ""}</Muted>
+          <Decide id={r.id} approve={() => api.approve(r.id)} reject={(n) => api.reject(r.id, n)} />
+        </Card>
+      ))}
+    </ScrollView>
+  );
+}
+
+export function Holidays() {
+  const content = useContentStyle();
+  const year = new Date().getFullYear();
+  const today = new Date().toISOString().slice(0, 10);
+  const { data, error, loading, reload } = useLoad<Holiday[]>(() => api.holidays(year), []);
+  const upcoming = data.filter((h) => h.date >= today);
+  return (
+    <FlatList contentContainerStyle={content} data={upcoming} keyExtractor={(h) => h.id} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
+      ListHeaderComponent={<ErrorText message={error} />} ListEmptyComponent={loading ? undefined : <Muted>No more holidays this year.</Muted>}
+      renderItem={({ item }) => <Row><Text style={{ fontWeight: "600" }}>{item.name}</Text><Muted>{item.weekday.slice(0, 3)} {item.date}</Muted></Row>} />
   );
 }

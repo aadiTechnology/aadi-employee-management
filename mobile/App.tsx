@@ -1,5 +1,5 @@
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Linking, Platform, Pressable, SafeAreaView, ScrollView, StatusBar as RNStatusBar, View } from "react-native";
 import * as Notifications from "expo-notifications";
 import { api, ApiError, Me } from "./src/api";
@@ -10,6 +10,7 @@ import { Approvals, Holidays, Home, Leave, Notices, Payslips } from "./src/scree
 import { AadiMobileProvider } from "@aadi/mobile-ui";
 import { resolve, type UiConfig } from "@aadi/theme-engine";
 import { Button, ErrorText, Muted, Text, TextInput, useColors } from "./src/ui";
+import { AnimatedScreen, SplashOverlay, TabIndicator } from "./src/motion";
 
 /** Salary and payslips are not shown anywhere for now. The screen and the server stay, so turning this on brings them back. */
 const SHOW_SALARY = false;
@@ -26,11 +27,17 @@ const canApprove = (me: Me) => me.caps.some((c) => c.startsWith("leave.approve")
 /** The app inside the Aadi UI kit: the company's configuration (fetched after sign-in) is the tenant layer. */
 export default function App() {
   const [tenantUi, setTenantUi] = useState<UiConfig>({});
+  const [booted, setBooted] = useState(false);
   const { config } = resolve({ tenant: tenantUi });
-  return <AadiMobileProvider config={config}><Main onSignedIn={() => api.uiConfig().then((r) => setTenantUi(r.config)).catch(() => undefined)} /></AadiMobileProvider>;
+  return (
+    <AadiMobileProvider config={config}>
+      <Main onSignedIn={() => api.uiConfig().then((r) => setTenantUi(r.config)).catch(() => undefined)} onBooted={() => setBooted(true)} />
+      <SplashOverlay ready={booted} />
+    </AadiMobileProvider>
+  );
 }
 
-function Main({ onSignedIn }: { onSignedIn: () => void }) {
+function Main({ onSignedIn, onBooted }: { onSignedIn: () => void; onBooted: () => void }) {
   const colors = useColors();
   const [me, setMe] = useState<Me | null>(null);
   const [booting, setBooting] = useState(true);
@@ -49,7 +56,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
   useEffect(() => {
     whenSignedOut(() => setMe(null));
     (async () => {
-      try { if (await loadSession()) setMe(await api.me()); } catch { /* signed out, or offline: the sign-in screen shows */ } finally { setBooting(false); }
+      try { if (await loadSession()) setMe(await api.me()); } catch { /* signed out, or offline: the sign-in screen shows */ } finally { setBooting(false); onBooted(); }
     })();
   }, []);
 
@@ -80,7 +87,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
   };
   const logout = async () => { await unregisterPush(); await signOut(); setMe(null); setTab("home"); setWaiting(0); setUnread(0); setEmail(""); setPassword(""); setCompanies(null); };
 
-  if (booting) return <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator /></View>;
+  if (booting) return <View style={{ flex: 1, backgroundColor: "#ffffff" }} />;
   if (!me) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, paddingTop: TOP_INSET }}>
@@ -115,6 +122,12 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
     { id: "leave", label: "Leave", show: me.caps.some((c) => c.startsWith("leave.")) },
     { id: "holidays", label: "Holidays", show: true },
   ];
+  const ORDER: Tab[] = ["home", "approvals", "leave", "holidays"];
+  const depth = (t: Tab) => (ORDER.includes(t) ? ORDER.indexOf(t) : 10);  // screens outside the tab bar sit "deeper": they arrive from the right, and Back returns from the left
+  const prev = useRef<Tab>("home");
+  const dir = Math.sign(depth(tab) - depth(prev.current)) || 1;
+  useEffect(() => { prev.current = tab; }, [tab]);
+  const [barWidth, setBarWidth] = useState(0);
   const go = (t: Tab) => { setTab(t); refreshWaiting(me); };
   const title: Record<Tab, string> = { home: "Today", approvals: "Approvals", leave: "Leave", holidays: "Holidays", account: "Account", notices: "Notices", payslips: "Payslips" };
   return (
@@ -130,7 +143,7 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
           <Text style={{ color: "#fff", fontWeight: "700" }}>{(me.name || me.email).charAt(0).toUpperCase()}</Text>
         </Pressable>
       </View>
-      <View style={{ flex: 1 }}>
+      <AnimatedScreen screenKey={tab} dir={dir}>
         {tab === "home" && <Home me={me} waiting={waiting} onGo={go} />}
         {tab === "approvals" && <Approvals onChanged={() => refreshWaiting(me)} />}
         {tab === "leave" && <Leave me={me} />}
@@ -147,8 +160,9 @@ function Main({ onSignedIn }: { onSignedIn: () => void }) {
             <Button label="Sign out" kind="ghost" onPress={logout} />
           </View>
         )}
-      </View>
-      <View style={{ flexDirection: "row", borderTopWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
+      </AnimatedScreen>
+      <View onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", borderTopWidth: 1, borderColor: colors.line, backgroundColor: colors.surface }}>
+        <TabIndicator index={tabs.filter((t) => t.show).findIndex((t) => t.id === tab)} count={tabs.filter((t) => t.show).length} width={barWidth} />
         {tabs.filter((t) => t.show).map((t) => {
           const on = tab === t.id;
           return (
